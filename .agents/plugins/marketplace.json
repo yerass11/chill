@@ -1,0 +1,20 @@
+{
+  "name": "chill",
+  "interface": {
+    "displayName": "chill"
+  },
+  "plugins": [
+    {
+      "name": "chill",
+      "source": {
+        "source": "local",
+        "path": "./plugin"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

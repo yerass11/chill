@@ -1,0 +1,29 @@
+{
+  "description": "chill: heavy iOS and Android builds wait for their turn, so the computer stays cool.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/chill-hook\" session",
+            "timeout": 90
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/chill-hook\" hook",
+            "timeout": 3600,
+            "statusMessage": "Waiting for a free build slot (chill)"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -98,9 +98,9 @@ func buildStarted(g Entry, v View) bool {
 	return false
 }
 
-// counted returns the builds that take a place of their own: all but those
+// Counted returns the builds that take a place of their own: all but those
 // running inside a pinned grant, which already counts.
-func counted(s *State, v View) []detect.Build {
+func Counted(s *State, v View) []detect.Build {
 	var out []detect.Build
 	for _, b := range v.Builds {
 		inside := false
@@ -119,7 +119,7 @@ func counted(s *State, v View) []detect.Build {
 
 // Active is how many places are taken: running builds and grants.
 func Active(s *State, v View) int {
-	return len(counted(s, v)) + len(s.Granted)
+	return len(Counted(s, v)) + len(s.Granted)
 }
 
 // busyDevices lists the devices that builds and grants are using.

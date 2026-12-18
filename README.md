@@ -1,0 +1,153 @@
+<p align="center"><img src="plugin/assets/icon.png" width="96" alt="chill"></p>
+
+# chill
+
+**Keep your computer cool while AI agents build iOS and Android apps.**
+
+Run three coding agents at once and they all start `xcodebuild` and `./gradlew`
+at the same moment. The fans spin up, every build crawls, UI tests time out, and
+two agents fight over the same simulator.
+
+chill puts those builds in line. Heavy builds wait for their turn, as many run
+at once as your memory and temperature allow, and each simulator or emulator
+serves one build at a time. Your agents' commands run unchanged: they just
+start a little later when the computer is busy.
+
+- **Zero setup.** Add the plugin to Claude Code or Codex. That's it.
+- **Nothing changes in your commands.** chill only decides *when* a build
+  starts. It never rewrites, blocks or approves anything.
+- **iOS and Android.** `xcodebuild`, Gradle, `swift build`, `flutter`,
+  `fastlane`, `react-native`, `expo`.
+- **Counts what really runs.** chill reads the process list, so builds you
+  start by hand count too, and a build that is stopped or crashes never leaves
+  a stuck turn behind.
+- **Fails open.** If anything goes wrong, the command simply runs.
+- **Small.** One binary, no daemon, no account, no telemetry.
+
+## Install
+
+**Claude Code**
+
+```
+/plugin marketplace add aS4meone/chill
+/plugin install chill@chill
+```
+
+**Codex**
+
+```
+codex plugin marketplace add aS4meone/chill
+```
+
+Then install **chill** from `/plugins` and trust its hooks in `/hooks`.
+
+The plugin downloads the `chill` binary for your computer the first time a
+session starts (macOS or Linux, Apple silicon, Intel, arm64 or x86-64) and
+checks it against the checksum in the plugin.
+
+**Just the command**, for your terminal and scripts:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/aS4meone/chill/main/install.sh | sh
+```
+
+## What you'll see
+
+Nothing, most of the time. When the computer is busy, an agent's build waits
+with *Waiting for a free build slot (chill)* and starts as soon as there is
+room. To see the queue:
+
+```
+$ chill status
+chill 0.1.0 · up to 2 builds at a time (24 GB of memory)
+
+Running (2):
+  xcodebuild -scheme App -destination platform=iOS Simulator,name=iPhone 17 test  [iPhone 17]
+  gradle assembleDebug
+
+Waiting (1):
+  1. gradle connectedDebugAndroidTest  [all Android devices]  41s
+
+Recent waits:
+  Dec 18 14:02  waited 1m12s  xcodebuild -scheme App build
+```
+
+## How many builds run at once
+
+About one per 12 GB of memory, from 1 to 4:
+
+| Memory | Builds at once |
+|---|---|
+| under 24 GB | 1 |
+| 24–35 GB | 2 |
+| 36–47 GB | 3 |
+| 48 GB or more | 4 |
+
+When macOS reports the computer is getting hot, chill lets one fewer build
+run, and only one when it's hot or memory is low. Set your own number with
+`CHILL_MAX`.
+
+## Simulators and emulators
+
+A build that names a device waits until no other build uses it:
+
+- iOS: the simulators in `xcodebuild -destination` (by `name=` or `id=`).
+- Android: `connected…` and `install…` Gradle tasks use the device in
+  `ANDROID_SERIAL`, or all connected devices when it isn't set.
+
+`chill tidy` shuts down the simulators and emulators that no build uses, to
+free memory.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `chill status` | What runs, what waits, and how many builds fit. `--json` for scripts |
+| `chill run -- CMD` | Make any command (a test script, say) wait for its turn. `--label` names it, `--device` reserves a device |
+| `chill tidy` | Shut down simulators and emulators that no build uses |
+| `chill version` | The installed version |
+
+## Settings
+
+| Variable | Effect |
+|---|---|
+| `CHILL_MAX=N` | Allow N builds at once |
+| `CHILL_MAX_WAIT=30m` | The longest an agent's command waits before it runs anyway |
+| `CHILL_DISABLE=1` | Turn chill off |
+
+## How it works
+
+The plugin adds two hooks to your agent:
+
+1. **At session start**, it makes sure the `chill` binary is installed.
+2. **Before each shell command**, `chill hook` looks at the command. If it
+   doesn't start a heavy build, it returns at once. If it does, chill puts it
+   in one first-come, first-served queue shared by every agent, terminal and
+   script on the computer, and returns when it's the command's turn. The
+   command then runs exactly as the agent wrote it.
+
+chill doesn't keep track of builds itself. It reads the process list: a
+command that got its turn holds a place for up to two minutes until its build
+shows up, and from then on the running build is what counts. The queue lives in
+`~/.chill/state`, guarded by a file lock.
+
+## Uninstall
+
+- Claude Code: `/plugin uninstall chill@chill`
+- Codex: remove chill in `/plugins`
+- The binary and the queue: `rm -rf ~/.chill`
+
+## Privacy
+
+chill sends nothing anywhere. The only network access is the plugin
+downloading the `chill` binary from this repository's GitHub releases.
+
+## Credits
+
+Inspired by [xq](https://github.com/freddi-kit/xq), a build queue and
+simulator lender for iOS on macOS. chill brings the idea to Android and Linux
+and makes it work without any setup in the agent.
+
+## License
+
+MIT

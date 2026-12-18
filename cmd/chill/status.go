@@ -40,11 +40,18 @@ func cmdStatus(args []string) int {
 	queue.Prune(&s, time.Now(), v)
 
 	out := statusJSON{Version: version, Limit: limit, Reason: reason}
-	for _, b := range v.Builds {
+	for _, b := range queue.Counted(&s, v) {
 		out.Running = append(out.Running, itemJSON{PID: b.PID, Label: b.Label, Devices: b.Devices})
 	}
 	for _, g := range s.Granted {
-		out.Starting = append(out.Starting, itemJSON{ID: g.ID, PID: g.Owner, Label: g.Label, Devices: g.Devices, Seconds: int(time.Since(g.Since).Seconds())})
+		it := itemJSON{ID: g.ID, PID: g.Owner, Label: g.Label, Devices: g.Devices, Seconds: int(time.Since(g.Since).Seconds())}
+		if g.Pinned {
+			// chill run: its command runs now.
+			out.Running = append(out.Running, it)
+		} else {
+			// An agent got its turn; its build hasn't shown up yet.
+			out.Starting = append(out.Starting, it)
+		}
 	}
 	for _, w := range s.Waiting {
 		out.Waiting = append(out.Waiting, itemJSON{ID: w.ID, PID: w.PID, Label: w.Label, Devices: w.Devices, Seconds: int(time.Since(w.Since).Seconds())})

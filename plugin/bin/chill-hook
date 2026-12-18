@@ -1,0 +1,76 @@
+#!/bin/sh
+# Runs chill for the Claude Code and Codex plugins.
+#
+#   chill-hook session   at session start: install chill if needed
+#   chill-hook hook      before each shell command: wait if it's a heavy build
+#
+# It never stops the agent: if anything goes wrong, the command just runs.
+
+VERSION="0.0.0-dev" # set by scripts/release.sh
+REPO="aS4meone/chill"
+# Checksums of the release binaries, set by scripts/release.sh.
+SHA256_darwin_arm64=""
+SHA256_darwin_amd64=""
+SHA256_linux_arm64=""
+SHA256_linux_amd64=""
+
+CHILL_DIR="${CHILL_HOME:-$HOME/.chill}"
+BIN="$CHILL_DIR/bin/chill-$VERSION"
+# For development: use a chill you built yourself.
+[ -n "$CHILL_BIN" ] && BIN="$CHILL_BIN"
+
+install_chill() {
+	[ -x "$BIN" ] && return 0
+	case "$(uname -s)" in
+		Darwin) os=darwin ;;
+		Linux) os=linux ;;
+		*) return 1 ;;
+	esac
+	case "$(uname -m)" in
+		arm64 | aarch64) arch=arm64 ;;
+		x86_64 | amd64) arch=amd64 ;;
+		*) return 1 ;;
+	esac
+	eval "want=\$SHA256_${os}_${arch}"
+	[ -n "$want" ] || return 1
+	mkdir -p "$CHILL_DIR/bin" || return 1
+	tmp="$BIN.download.$$"
+	url="https://github.com/$REPO/releases/download/v$VERSION/chill-$os-$arch"
+	if ! curl -fsSL --max-time 60 -o "$tmp" "$url"; then
+		rm -f "$tmp"
+		return 1
+	fi
+	if command -v shasum >/dev/null 2>&1; then
+		got=$(shasum -a 256 "$tmp" | cut -d' ' -f1)
+	else
+		got=$(sha256sum "$tmp" | cut -d' ' -f1)
+	fi
+	if [ "$got" != "$want" ]; then
+		rm -f "$tmp"
+		echo "chill: the download of chill $VERSION didn't match its checksum; not installed" >&2
+		return 1
+	fi
+	chmod +x "$tmp" && mv "$tmp" "$BIN"
+}
+
+case "$1" in
+	session)
+		if install_chill; then
+			mkdir -p "$CHILL_DIR/bin" && ln -sf "$BIN" "$CHILL_DIR/bin/chill" 2>/dev/null
+			# Claude Code: put chill on the PATH of the agent's shell, for `chill status`.
+			if [ -n "$CLAUDE_ENV_FILE" ]; then
+				echo "export PATH=\"$CHILL_DIR/bin:\$PATH\"" >>"$CLAUDE_ENV_FILE"
+			fi
+		fi
+		exit 0
+		;;
+	hook)
+		# Not installed yet (first session still downloading): let the command run.
+		[ -x "$BIN" ] || exit 0
+		exec "$BIN" hook
+		;;
+	*)
+		[ -x "$BIN" ] || install_chill || exit 1
+		exec "$BIN" "$@"
+		;;
+esac

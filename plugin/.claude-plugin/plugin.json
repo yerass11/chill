@@ -1,0 +1,30 @@
+{
+  "name": "chill",
+  "version": "0.0.0-dev",
+  "description": "Keeps your computer cool while AI agents build iOS and Android apps: heavy builds (xcodebuild, Gradle, flutter, fastlane...) wait for their turn, and each simulator or emulator serves one build at a time.",
+  "author": {
+    "name": "aS4meone",
+    "url": "https://github.com/aS4meone"
+  },
+  "homepage": "https://github.com/aS4meone/chill",
+  "repository": "https://github.com/aS4meone/chill",
+  "license": "MIT",
+  "keywords": [
+    "ios",
+    "android",
+    "xcodebuild",
+    "gradle",
+    "simulator",
+    "emulator",
+    "build-queue",
+    "agents"
+  ],
+  "icon": "./assets/icon.png",
+  "network": {
+    "hosts": [
+      "github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com"
+    ]
+  }
+}
