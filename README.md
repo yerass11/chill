@@ -17,9 +17,9 @@ at once as your memory and temperature allow, and each simulator or emulator
 serves one build at a time. Your agents' commands run unchanged: they just
 start a little later when the computer is busy.
 
-- **Zero setup.** Add the plugin to Claude Code, Codex, Gemini CLI or GitHub
-  Copilot CLI. That's it. It also works in apps that run these agents, such as
-  T3 Code.
+- **Zero setup.** Add the plugin to Claude Code, Codex, GitHub Copilot CLI,
+  Antigravity or Gemini CLI. That's it. It also works in apps that run these
+  agents, such as T3 Code.
 - **Nothing changes in your commands.** chill only decides *when* a build
   starts. It never rewrites, blocks or approves anything.
 - **iOS and Android.** `xcodebuild`, Gradle, `swift build`, `flutter`,
@@ -53,22 +53,31 @@ codex plugin marketplace add yerass11/chill
 
 Then install **chill** from `/plugins` and trust its hooks in `/hooks`.
 
-**Gemini CLI** (beta)
-
-```sh
-gemini extensions install https://github.com/yerass11/chill
-```
-
-**GitHub Copilot CLI** (beta)
+**GitHub Copilot CLI**
 
 ```sh
 copilot plugin marketplace add yerass11/chill
 copilot plugin install chill@chill
 ```
 
-Support for Gemini CLI and Copilot CLI follows their hook documentation and is
-tested with their documented hook payloads, but not yet in a live session. If
-it doesn't work for you, please [open an issue](https://github.com/yerass11/chill/issues).
+**Antigravity**
+
+```sh
+git clone https://github.com/yerass11/chill ~/.gemini/config/plugins/chill
+```
+
+Then restart Antigravity; chill shows up in **Plugins > Installed**. To update:
+`git -C ~/.gemini/config/plugins/chill pull`.
+
+**Gemini CLI** (beta)
+
+```sh
+gemini extensions install https://github.com/yerass11/chill
+```
+
+Gemini CLI support follows its hook documentation and is tested with its
+documented hook payloads, but not yet in a live session. If it doesn't work for
+you, please [open an issue](https://github.com/yerass11/chill/issues).
 
 The plugin downloads the `chill` binary for your computer the first time a
 session starts (macOS or Linux, Apple silicon, Intel, arm64 or x86-64) and
@@ -170,6 +179,7 @@ shows up or its command ends, and from then on the running build is what counts.
 - Codex: remove chill in `/plugins`
 - Gemini CLI: `gemini extensions uninstall chill`
 - Copilot CLI: `copilot plugin uninstall chill`
+- Antigravity: `rm -rf ~/.gemini/config/plugins/chill`, then restart it
 - The binary and the queue: `rm -rf ~/.chill`
 
 ## Privacy

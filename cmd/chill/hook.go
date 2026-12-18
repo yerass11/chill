@@ -26,6 +26,10 @@ func hookCommand(b []byte) (string, bool) {
 		ToolInput json.RawMessage `json:"tool_input"`
 		CamelName string          `json:"toolName"`
 		CamelArgs json.RawMessage `json:"toolArgs"`
+		ToolCall  struct {
+			Name string          `json:"name"`
+			Args json.RawMessage `json:"args"`
+		} `json:"toolCall"` // Antigravity
 	}
 	if json.Unmarshal(b, &in) != nil {
 		return "", false
@@ -34,8 +38,11 @@ func hookCommand(b []byte) (string, bool) {
 	if name == "" {
 		name, args = in.CamelName, in.CamelArgs
 	}
+	if name == "" {
+		name, args = in.ToolCall.Name, in.ToolCall.Args
+	}
 	switch name {
-	case "Bash", "bash", "exec_command", "shell", "local_shell", "run_shell_command":
+	case "Bash", "bash", "exec_command", "shell", "local_shell", "run_shell_command", "run_command":
 	default:
 		return "", false
 	}
@@ -44,10 +51,14 @@ func hookCommand(b []byte) (string, bool) {
 		args = json.RawMessage(str) // arguments sent as a JSON string
 	}
 	var input struct {
-		Command json.RawMessage `json:"command"`
+		Command     json.RawMessage `json:"command"`
+		CommandLine json.RawMessage `json:"CommandLine"` // Antigravity
 	}
 	if json.Unmarshal(args, &input) != nil {
 		return "", false
+	}
+	if len(input.Command) == 0 {
+		input.Command = input.CommandLine
 	}
 	var s string
 	if json.Unmarshal(input.Command, &s) == nil {

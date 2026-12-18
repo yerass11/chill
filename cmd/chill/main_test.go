@@ -27,6 +27,11 @@ func TestHookCommand(t *testing.T) {
 		{`{"toolName":"bash","toolArgs":{"command":"xcodebuild test"}}`, "xcodebuild test", true},
 		{`{"toolName":"bash","toolArgs":"{\"command\":\"fastlane beta\"}"}`, "fastlane beta", true},
 		{`{"toolName":"view","toolArgs":{"path":"a"}}`, "", false},
+		// Antigravity, native hooks.json: toolCall with run_command.
+		{`{"hookEventName":"PreToolUse","toolCall":{"id":"t1","name":"run_command","args":{"CommandLine":"xcodebuild -scheme App build","WaitMsBeforeAsync":5000}}}`, "xcodebuild -scheme App build", true},
+		{`{"toolCall":{"id":"t2","name":"read_file","args":{"Path":"/a"}}}`, "", false},
+		// Antigravity, portable Agent Plugins hooks.
+		{`{"hook_event_name":"PreToolUse","tool_name":"run_command","tool_input":{"CommandLine":"./gradlew assembleDebug"}}`, "./gradlew assembleDebug", true},
 		{`not json`, "", false},
 	}
 	for _, c := range cases {

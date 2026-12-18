@@ -1,0 +1,35 @@
+{
+  "chill": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "sh ./plugin/bin/chill-hook session; echo '{}'",
+        "timeout": 90
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh ./plugin/bin/chill-hook hook; echo '{}'",
+            "timeout": 3600
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh ./plugin/bin/chill-hook done; echo '{}'",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
