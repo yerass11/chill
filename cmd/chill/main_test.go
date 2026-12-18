@@ -59,6 +59,9 @@ func buildChill(t *testing.T) string {
 	if err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
 	}
+	// Launch it once, so the slow first launch of a new binary (macOS checks
+	// it) doesn't count in the timings below.
+	exec.Command(bin, "version").Run()
 	return bin
 }
 
@@ -80,7 +83,17 @@ func TestRunTakesTurnsWithLimitOne(t *testing.T) {
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(300 * time.Millisecond)
+	// Start b only once a has its turn. A fixed pause isn't enough: the first
+	// launch of a freshly built binary can take a few hundred milliseconds on
+	// macOS while the system checks it, and then b would get in line first.
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if got, _ := os.ReadFile(marks); strings.Contains(string(got), "start-a") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a never started")
+		}
+	}
 	if err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -137,12 +150,20 @@ func TestHookWaitsForARunningBuild(t *testing.T) {
 	home := t.TempDir()
 	env := append(os.Environ(), "CHILL_HOME="+home, "CHILL_MAX=1")
 	// chill run holds the only place for 2 seconds.
-	holder := exec.Command(bin, "run", "--", "sleep", "2")
+	started := filepath.Join(t.TempDir(), "started")
+	holder := exec.Command(bin, "run", "--", "sh", "-c", "touch "+started+"; sleep 2")
 	holder.Env = env
 	if err := holder.Start(); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(400 * time.Millisecond)
+	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if _, err := os.Stat(started); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the holder never started")
+		}
+	}
 	hook := exec.Command(bin, "hook")
 	hook.Env = env
 	hook.Stdin = strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"./gradlew assembleDebug"}}`)
