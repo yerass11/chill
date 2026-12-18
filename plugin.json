@@ -1,7 +1,7 @@
 {
   "name": "chill",
   "displayName": "chill",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A build queue for parallel agents: heavy iOS and Android builds wait for their turn, so the computer stays cool and each simulator serves one build at a time.",
   "logo": "plugin/assets/icon.png",
   "author": {

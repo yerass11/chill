@@ -1,5 +1,5 @@
 {
   "name": "chill",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Heavy iOS and Android builds (xcodebuild, Gradle, swift build, flutter, fastlane...) wait for their turn, so several agents don't overheat your computer."
 }
