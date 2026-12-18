@@ -104,7 +104,7 @@ free memory.
 |---|---|
 | `chill status` | What runs, what waits, and how many builds fit. `--json` for scripts |
 | `chill run -- CMD` | Make any command (a test script, say) wait for its turn. `--label` names it, `--device` reserves a device |
-| `chill tidy` | Shut down simulators and emulators that no build uses |
+| `chill tidy` | Shut down simulators and emulators that no build uses. `--dry-run` only lists them |
 | `chill version` | The installed version |
 
 ## Settings

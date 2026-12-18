@@ -13,7 +13,12 @@ import (
 )
 
 // cmdTidy shuts down the simulators and emulators that no build is using.
-func cmdTidy() int {
+// With dryRun it only says what it would shut down.
+func cmdTidy(dryRun bool) int {
+	verb := "Shut down"
+	if dryRun {
+		verb = "Would shut down"
+	}
 	l := &looker{}
 	v, _ := l.look()
 	s, _ := store().Load()
@@ -37,11 +42,13 @@ func cmdTidy() int {
 				fmt.Printf("Keeping %s: a build uses it\n", sim.Name)
 				continue
 			}
-			if err := exec.Command("xcrun", "simctl", "shutdown", sim.UDID).Run(); err != nil {
-				fmt.Fprintf(os.Stderr, "Couldn't shut down %s: %v\n", sim.Name, err)
-				continue
+			if !dryRun {
+				if err := exec.Command("xcrun", "simctl", "shutdown", sim.UDID).Run(); err != nil {
+					fmt.Fprintf(os.Stderr, "Couldn't shut down %s: %v\n", sim.Name, err)
+					continue
+				}
 			}
-			fmt.Printf("Shut down %s\n", sim.Name)
+			fmt.Printf("%s %s\n", verb, sim.Name)
 			stopped++
 		}
 	}
@@ -56,11 +63,13 @@ func cmdTidy() int {
 				fmt.Printf("Keeping %s: a build uses it\n", f[0])
 				continue
 			}
-			if err := exec.Command(adb, "-s", f[0], "emu", "kill").Run(); err != nil {
-				fmt.Fprintf(os.Stderr, "Couldn't shut down %s: %v\n", f[0], err)
-				continue
+			if !dryRun {
+				if err := exec.Command(adb, "-s", f[0], "emu", "kill").Run(); err != nil {
+					fmt.Fprintf(os.Stderr, "Couldn't shut down %s: %v\n", f[0], err)
+					continue
+				}
 			}
-			fmt.Printf("Shut down %s\n", f[0])
+			fmt.Printf("%s %s\n", verb, f[0])
 			stopped++
 		}
 	}

@@ -19,8 +19,9 @@ The binary is at `~/.chill/bin/chill` (on the PATH in Claude Code sessions).
 
 - `chill status` shows what runs, what waits and how many builds fit at once.
   Use `chill status --json` to read it in a script.
-- `chill tidy` shuts down simulators and emulators that no build uses. Ask the
-  user before running it: they may be using one.
+- `chill tidy` shuts down simulators and emulators that no build uses. Run
+  `chill tidy --dry-run` first and ask the user before the real run: they may
+  be using one.
 - `chill run -- <command>` makes any other command, such as a test script,
   wait for its turn.
 

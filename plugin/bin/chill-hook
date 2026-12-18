@@ -35,7 +35,7 @@ install_chill() {
 	[ -n "$want" ] || return 1
 	mkdir -p "$CHILL_DIR/bin" || return 1
 	tmp="$BIN.download.$$"
-	url="https://github.com/$REPO/releases/download/v$VERSION/chill-$os-$arch"
+	url="${CHILL_RELEASES_URL:-https://github.com/$REPO/releases/download}/v$VERSION/chill-$os-$arch"
 	if ! curl -fsSL --max-time 60 -o "$tmp" "$url"; then
 		rm -f "$tmp"
 		return 1

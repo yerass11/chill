@@ -27,7 +27,7 @@ Usage:
       --label TEXT             name shown in chill status
       --device ID              a device CMD needs alone (repeatable), such as
                                "ios:name=iPhone 17" or "android:emulator-5554"
-  chill tidy                   shut down simulators and emulators no build uses
+  chill tidy [--dry-run]       shut down simulators and emulators no build uses
   chill hook                   for agent plugins: wait before a heavy command
   chill version
 
@@ -50,7 +50,7 @@ func main() {
 	case "status", "st":
 		os.Exit(cmdStatus(os.Args[2:]))
 	case "tidy":
-		os.Exit(cmdTidy())
+		os.Exit(cmdTidy(len(os.Args) > 2 && os.Args[2] == "--dry-run"))
 	case "version", "--version", "-v":
 		fmt.Println("chill", version)
 	case "help", "--help", "-h":
