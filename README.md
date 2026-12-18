@@ -127,7 +127,7 @@ free memory.
 
 ## How it works
 
-The plugin adds two hooks to your agent:
+The plugin adds three hooks to your agent:
 
 1. **At session start**, it makes sure the `chill` binary is installed.
 2. **Before each shell command**, `chill hook` looks at the command. If it
@@ -135,10 +135,13 @@ The plugin adds two hooks to your agent:
    in one first-come, first-served queue shared by every agent, terminal and
    script on the computer, and returns when it's the command's turn. The
    command then runs exactly as the agent wrote it.
+3. **After each shell command**, `chill hook-done` gives the turn back if the
+   command was a build, so a build that ends in a few seconds doesn't keep its
+   place.
 
 chill doesn't keep track of builds itself. It reads the process list: a
 command that got its turn holds a place for up to two minutes until its build
-shows up, and from then on the running build is what counts. The queue lives in
+shows up or its command ends, and from then on the running build is what counts. The queue lives in
 `~/.chill/state`, guarded by a file lock.
 
 ## Uninstall

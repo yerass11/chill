@@ -142,6 +142,29 @@ func TestUnusedGrantExpires(t *testing.T) {
 	}
 }
 
+func TestFinishedCommandGivesItsTurnBack(t *testing.T) {
+	// Agent 10 got two turns: a quick swift build that ends before anyone
+	// sees its process, and a gradle build that hasn't started yet.
+	a, b := waiting(1, 11, 10), waiting(2, 13, 10)
+	a.Label, b.Label = "swift build", "./gradlew assembleDebug"
+	pinned := Entry{ID: 3, PID: 50, Owner: 50, Pinned: true, Label: "swift build"}
+	s := State{Waiting: []Entry{a, b, pinned}}
+	parents := map[int]int{10: 1, 11: 10, 13: 10, 50: 1}
+	for id := 1; id <= 3; id++ {
+		Grant(&s, id, t0, view(parents))
+	}
+	Done(&s, 10, "swift build")
+	if len(s.Granted) != 2 || s.Granted[0].ID != 2 || s.Granted[1].ID != 3 {
+		t.Fatalf("the finished command's turn should be freed, and only it: got %+v", s.Granted)
+	}
+	// Another agent's command, or a chill run, never frees a turn it doesn't own.
+	Done(&s, 20, "./gradlew assembleDebug")
+	Done(&s, 50, "swift build")
+	if len(s.Granted) != 2 {
+		t.Errorf("turns of others must stay, got %+v", s.Granted)
+	}
+}
+
 func TestPinnedGrantLastsWhileItsOwnerLives(t *testing.T) {
 	s := State{Waiting: []Entry{{ID: 1, PID: 50, Owner: 50, Pinned: true, Since: t0}}}
 	parents := map[int]int{50: 1, 51: 50}

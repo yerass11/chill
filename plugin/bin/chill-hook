@@ -3,6 +3,7 @@
 #
 #   chill-hook session   at session start: install chill if needed
 #   chill-hook hook      before each shell command: wait if it's a heavy build
+#   chill-hook done      after each shell command: give a finished build's turn back
 #
 # It never stops the agent: if anything goes wrong, the command just runs.
 
@@ -68,6 +69,10 @@ case "$1" in
 		# Not installed yet (first session still downloading): let the command run.
 		[ -x "$BIN" ] || exit 0
 		exec "$BIN" hook
+		;;
+	done)
+		[ -x "$BIN" ] || exit 0
+		exec "$BIN" hook-done
 		;;
 	*)
 		[ -x "$BIN" ] || install_chill || exit 1

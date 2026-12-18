@@ -29,6 +29,7 @@ Usage:
                                "ios:name=iPhone 17" or "android:emulator-5554"
   chill tidy [--dry-run]       shut down simulators and emulators no build uses
   chill hook                   for agent plugins: wait before a heavy command
+  chill hook-done              for agent plugins: give the turn back after it
   chill version
 
 Settings (environment variables):
@@ -47,6 +48,8 @@ func main() {
 		os.Exit(cmdRun(os.Args[2:]))
 	case "hook":
 		os.Exit(cmdHook(os.Stdin))
+	case "hook-done":
+		os.Exit(cmdHookDone(os.Stdin))
 	case "status", "st":
 		os.Exit(cmdStatus(os.Args[2:]))
 	case "tidy":

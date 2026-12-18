@@ -105,6 +105,19 @@ func Prune(s *State, now time.Time, v View) {
 	s.Granted = granted
 }
 
+// Done gives back a turn whose command has ended: its build will never show
+// up now, so the turn shouldn't hold a place until it expires. It frees the
+// owner's oldest turn for that command. Pinned turns (chill run) end with
+// their owner instead.
+func Done(s *State, owner int, label string) {
+	for i, g := range s.Granted {
+		if g.Owner == owner && g.Label == label && !g.Pinned {
+			s.Granted = append(s.Granted[:i], s.Granted[i+1:]...)
+			return
+		}
+	}
+}
+
 // newBuild finds a build under the grant's owner that wasn't there at grant
 // time and hasn't used up another grant.
 func newBuild(g Entry, v View, used []int) (int, bool) {

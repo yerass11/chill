@@ -30,6 +30,10 @@ In Codex: `codex plugin marketplace add yerass11/chill`, then install chill from
   machine is busy, it waits for a free slot, then exits without output so the
   command runs exactly as written. Other commands pass at once. It never
   rewrites, blocks or approves a command, and on any error the command runs.
+- **PostToolUse hook on Bash** (`bin/chill-hook done`): after each shell
+  command, `chill hook-done` gives back the turn of a build command that has
+  ended, so a quick build doesn't hold its place until the turn expires. It
+  never changes the command's result.
 - **Skill** `chill`: tells the agent about `chill status`, `chill tidy` and
   `chill run`.
 

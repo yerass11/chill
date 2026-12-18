@@ -69,14 +69,8 @@ func cmdHook(stdin io.Reader) int {
 		return 0
 	}
 
-	// The build will run under the agent, which started this hook through a shell.
 	pid := os.Getpid()
-	owner := os.Getppid()
-	if procs, _, err := system.Procs(); err == nil {
-		if a := detect.NewTree(procs).AgentOf(pid); a > 0 {
-			owner = a
-		}
-	}
+	owner := agent()
 
 	maxWait := 30 * time.Minute
 	if d, err := time.ParseDuration(os.Getenv("CHILL_MAX_WAIT")); err == nil && d > 0 {
@@ -91,6 +85,51 @@ func cmdHook(stdin io.Reader) int {
 	if err == nil && res.Waited >= time.Second {
 		remember(job.Label, res.Waited, "agent")
 	}
+	return 0
+}
+
+// agent is the process the agent's commands run under: the agent that
+// started this hook through a shell.
+func agent() int {
+	owner := os.Getppid()
+	if procs, _, err := system.Procs(); err == nil {
+		if a := detect.NewTree(procs).AgentOf(os.Getpid()); a > 0 {
+			owner = a
+		}
+	}
+	return owner
+}
+
+// cmdHookDone runs as an agent's PostToolUse hook. The command has ended, so
+// if it was a build that got a turn, the turn goes back now: a quick build may
+// end before chill ever sees its process, and the turn would otherwise hold a
+// place until it expires.
+func cmdHookDone(stdin io.Reader) int {
+	if disabled() {
+		return 0
+	}
+	b, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
+	if err != nil {
+		return 0
+	}
+	command, ok := hookCommand(b)
+	if !ok || strings.Contains(command, "chill run") {
+		return 0
+	}
+	job, heavy := detect.Classify(command)
+	if !heavy {
+		return 0
+	}
+	owner := agent()
+	l := &looker{}
+	v, _ := l.look()
+	_ = store().Update(func(s *queue.State) error {
+		// A build seen running has already used up its turn: don't free
+		// another one of the same agent's in its place.
+		queue.Prune(s, time.Now(), v)
+		queue.Done(s, owner, job.Label)
+		return nil
+	})
 	return 0
 }
 

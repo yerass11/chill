@@ -177,3 +177,33 @@ func TestHookWaitsForARunningBuild(t *testing.T) {
 		t.Errorf("hook returned after %v; it should wait for the running job", waited)
 	}
 }
+
+// A build can end before chill ever sees its process. Once the agent's command
+// has finished, hook-done must give its turn back at once, not after GrantTTL.
+func TestHookDoneFreesTheTurnOfAFinishedCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := buildChill(t)
+	home := t.TempDir()
+	env := append(os.Environ(), "CHILL_HOME="+home, "CHILL_MAX=1", "CHILL_MAX_WAIT=4s")
+	input := `{"tool_name":"Bash","tool_input":{"command":"swift build"}}`
+	hook := func(args ...string) time.Duration {
+		c := exec.Command(bin, args...)
+		c.Env = env
+		c.Stdin = strings.NewReader(input)
+		start := time.Now()
+		if out, err := c.Output(); err != nil || len(out) != 0 {
+			t.Fatalf("chill %v: out=%q err=%v", args, out, err)
+		}
+		return time.Since(start)
+	}
+	if d := hook("hook"); d > 2*time.Second {
+		t.Fatalf("the first build should start at once, waited %v", d)
+	}
+	// The quick build ran and ended; its process was never seen.
+	hook("hook-done")
+	if d := hook("hook"); d > 2*time.Second {
+		t.Errorf("the next build waited %v: the finished command still held its turn", d)
+	}
+}
