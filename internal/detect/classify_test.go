@@ -72,3 +72,35 @@ func TestClassifyLabelIsShortCommand(t *testing.T) {
 		t.Errorf("Label = %q", job.Label)
 	}
 }
+
+// Agents add redirections to almost every command. They aren't part of what
+// runs: 2>&1 must not end the command, and a redirect's target isn't a word.
+func TestClassifyIgnoresRedirections(t *testing.T) {
+	cases := []struct {
+		cmd     string
+		label   string
+		devices []string
+	}{
+		{"swift build 2>&1", "swift build", nil},
+		{"swift build 2>&1 | tail -20", "swift build", nil},
+		{"swift build >> build.log 2>&1", "swift build", nil},
+		{"swift build &> build.log", "swift build", nil},
+		{"swift build >build.log 2>/dev/null", "swift build", nil},
+		{"xcodebuild -scheme App build 2>/dev/null | xcbeautify", "xcodebuild -scheme App build", nil},
+		{"ls 2>&1 && ./gradlew installDebug > build.log 2>&1", "gradlew installDebug", []string{"android:*"}},
+		{"swift build & echo started", "swift build", nil},
+	}
+	for _, c := range cases {
+		job, ok := Classify(c.cmd)
+		if !ok {
+			t.Errorf("Classify(%q) = not heavy, want heavy", c.cmd)
+			continue
+		}
+		if job.Label != c.label {
+			t.Errorf("Classify(%q).Label = %q, want %q", c.cmd, job.Label, c.label)
+		}
+		if !reflect.DeepEqual(job.Devices, c.devices) {
+			t.Errorf("Classify(%q).Devices = %v, want %v", c.cmd, job.Devices, c.devices)
+		}
+	}
+}

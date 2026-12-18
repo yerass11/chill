@@ -269,24 +269,31 @@ func appendUnique(list []string, s string) []string {
 }
 
 // splitCommands splits a shell command line into simple commands, each a list of
-// words with quotes removed. It understands quotes, backslashes and the
-// operators ; & && || | ( ) and newlines; it does not expand anything.
+// words with quotes removed. It understands quotes, backslashes, the operators
+// ; & && || | ( ) and newlines, and leaves out redirections (2>&1, > file); it
+// does not expand anything.
 func splitCommands(line string) [][]string {
 	var (
 		cmds  [][]string
 		words []string
 		cur   strings.Builder
 		inTok bool
+		skip  bool // the next word is a redirection's target
 	)
 	endWord := func() {
 		if inTok {
-			words = append(words, cur.String())
+			if skip {
+				skip = false
+			} else {
+				words = append(words, cur.String())
+			}
 			cur.Reset()
 			inTok = false
 		}
 	}
 	endCmd := func() {
 		endWord()
+		skip = false
 		if len(words) > 0 {
 			cmds = append(cmds, words)
 			words = nil
@@ -321,6 +328,26 @@ func splitCommands(line string) [][]string {
 			}
 		case c == ' ' || c == '\t':
 			endWord()
+		case c == '>' || c == '<':
+			// A redirection: the file descriptor right before it (2>), the rest
+			// of the operator (>>, >&, >|) and its target (a file, &1) go.
+			if inTok && digits(cur.String()) {
+				cur.Reset()
+				inTok = false
+			} else {
+				endWord()
+			}
+			for i+1 < len(line) && strings.IndexByte("<>&|", line[i+1]) >= 0 {
+				i++
+			}
+			skip = true
+		case c == '&' && i+1 < len(line) && line[i+1] == '>':
+			// &> and &>> send both outputs to a file.
+			endWord()
+			for i+1 < len(line) && line[i+1] == '>' {
+				i++
+			}
+			skip = true
 		case c == ';' || c == '&' || c == '|' || c == '\n' || c == '(' || c == ')':
 			endCmd()
 		case c == '#' && !inTok:
@@ -336,4 +363,13 @@ func splitCommands(line string) [][]string {
 	}
 	endCmd()
 	return cmds
+}
+
+func digits(s string) bool {
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return s != ""
 }
