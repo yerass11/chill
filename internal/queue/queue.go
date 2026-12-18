@@ -74,28 +74,46 @@ func Prune(s *State, now time.Time, v View) {
 	}
 	s.Waiting = waiting
 
+	// Grants are kept oldest first. Each new build uses up one grant of its
+	// owner, the oldest: one agent may hold several grants at once.
 	var granted []Entry
+	var used []int // builds that used up a grant in this pass
 	for _, g := range s.Granted {
 		if !v.Alive(g.Owner) {
 			continue
 		}
-		if !g.Pinned && (now.Sub(g.Since) > GrantTTL || buildStarted(g, v)) {
-			continue
+		if !g.Pinned {
+			if now.Sub(g.Since) > GrantTTL {
+				continue
+			}
+			if b, ok := newBuild(g, v, used); ok {
+				used = append(used, b)
+				continue
+			}
 		}
 		granted = append(granted, g)
+	}
+	// A build that used up a grant is that grant's: the owner's other grants
+	// must never take it for their own build in a later pass.
+	for i := range granted {
+		for _, b := range used {
+			if v.DescendsFrom(b, granted[i].Owner) && !contains(granted[i].Known, b) {
+				granted[i].Known = append(granted[i].Known, b)
+			}
+		}
 	}
 	s.Granted = granted
 }
 
-// buildStarted reports whether a build that wasn't there at grant time now runs
-// under the grant's owner.
-func buildStarted(g Entry, v View) bool {
+// newBuild finds a build under the grant's owner that wasn't there at grant
+// time and hasn't used up another grant.
+func newBuild(g Entry, v View, used []int) (int, bool) {
 	for _, b := range v.Builds {
-		if v.DescendsFrom(b.PID, g.Owner) && !contains(g.Known, b.PID) {
-			return true
+		if v.DescendsFrom(b.PID, g.Owner) && !contains(g.Known, b.PID) && !contains(used, b.PID) {
+			return b.PID, true
 		}
 	}
-	return false
+	return 0, false
 }
 
 // Counted returns the builds that take a place of their own: all but those

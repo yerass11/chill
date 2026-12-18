@@ -103,6 +103,35 @@ func TestGrantCountsUntilItsBuildShowsUp(t *testing.T) {
 	}
 }
 
+// One agent can run two commands at once (parallel tool calls), so two grants
+// can share an owner. Each build that shows up uses up one grant, the oldest.
+func TestEachBuildUsesUpOneGrantOfItsAgent(t *testing.T) {
+	// Agent 10 waits twice (hooks 11 and 13); agent 20 waits once.
+	s := State{Waiting: []Entry{waiting(1, 11, 10), waiting(2, 13, 10), waiting(3, 21, 20)}}
+	parents := map[int]int{10: 1, 11: 10, 13: 10, 20: 1, 21: 20}
+	Grant(&s, 1, t0, view(parents))
+	Grant(&s, 2, t0, view(parents))
+	// The first build starts under agent 10.
+	parents[12] = 10
+	v := view(parents, detect.Build{PID: 12, Kind: "ios"})
+	for i := 0; i < 2; i++ { // Prune runs again and again; the answer must not change.
+		Prune(&s, t0.Add(time.Duration(i+1)*time.Second), v)
+		if len(s.Granted) != 1 || s.Granted[0].ID != 2 {
+			t.Fatalf("pass %d: one build should use up only the oldest grant, got %+v", i+1, s.Granted)
+		}
+	}
+	if CanStart(&s, 3, 2, v) {
+		t.Error("#3 should wait: one build runs and #2 still holds the other place")
+	}
+	// The second build starts too: now #2 is used up.
+	parents[14] = 10
+	v = view(parents, detect.Build{PID: 12, Kind: "ios"}, detect.Build{PID: 14, Kind: "android"})
+	Prune(&s, t0.Add(3*time.Second), v)
+	if len(s.Granted) != 0 {
+		t.Errorf("both grants should be used up, got %+v", s.Granted)
+	}
+}
+
 func TestUnusedGrantExpires(t *testing.T) {
 	s := State{Waiting: []Entry{waiting(1, 11, 10)}}
 	parents := map[int]int{10: 1, 11: 10}
