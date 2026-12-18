@@ -69,15 +69,12 @@ git clone https://github.com/yerass11/chill ~/.gemini/config/plugins/chill
 Then restart Antigravity; chill shows up in **Plugins > Installed**. To update:
 `git -C ~/.gemini/config/plugins/chill pull`.
 
-**Gemini CLI** (beta)
+**Gemini CLI**
 
 ```sh
 gemini extensions install https://github.com/yerass11/chill
 ```
 
-Gemini CLI support follows its hook documentation and is tested with its
-documented hook payloads, but not yet in a live session. If it doesn't work for
-you, please [open an issue](https://github.com/yerass11/chill/issues).
 
 The plugin downloads the `chill` binary for your computer the first time a
 session starts (macOS or Linux, Apple silicon, Intel, arm64 or x86-64) and
