@@ -13,7 +13,7 @@
   "keywords": ["ios", "android", "xcodebuild", "gradle", "simulator", "emulator", "build-queue", "agents"],
   "extensions": {
     "com.openai": {
-      "hooks": "./hooks/hooks.json",
+      "hooks": "./hooks/codex.json",
       "interface": {
         "displayName": "chill",
         "shortDescription": "A build queue so parallel agents don't overheat your computer",

@@ -1,0 +1,42 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "name": "chill-install",
+            "type": "command",
+            "command": "\"${extensionPath}/plugin/bin/chill-hook\" session",
+            "timeout": 90000
+          }
+        ]
+      }
+    ],
+    "BeforeTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "name": "chill-wait",
+            "type": "command",
+            "command": "\"${extensionPath}/plugin/bin/chill-hook\" hook",
+            "timeout": 3600000
+          }
+        ]
+      }
+    ],
+    "AfterTool": [
+      {
+        "matcher": "run_shell_command",
+        "hooks": [
+          {
+            "name": "chill-done",
+            "type": "command",
+            "command": "\"${extensionPath}/plugin/bin/chill-hook\" done",
+            "timeout": 30000
+          }
+        ]
+      }
+    ]
+  }
+}

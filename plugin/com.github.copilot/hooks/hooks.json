@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "hooks": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "bash": "\"${PLUGIN_ROOT}/bin/chill-hook\" session",
+        "timeoutSec": 90
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "bash": "\"${PLUGIN_ROOT}/bin/chill-hook\" hook",
+            "timeoutSec": 3600
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "bash": "\"${PLUGIN_ROOT}/bin/chill-hook\" done",
+            "timeoutSec": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "bash": "\"${PLUGIN_ROOT}/bin/chill-hook\" done",
+            "timeoutSec": 30
+          }
+        ]
+      }
+    ]
+  }
+}

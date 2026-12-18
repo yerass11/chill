@@ -19,6 +19,14 @@ func TestHookCommand(t *testing.T) {
 		{`{"tool_name":"Bash","tool_input":{"command":["bash","-lc","./gradlew test"]}}`, "./gradlew test", true},
 		{`{"tool_name":"Bash","tool_input":{"command":["./gradlew","test"]}}`, "./gradlew test", true},
 		{`{"tool_name":"Edit","tool_input":{"file_path":"a"}}`, "", false},
+		// Gemini CLI: BeforeTool and AfterTool.
+		{`{"hook_event_name":"BeforeTool","tool_name":"run_shell_command","tool_input":{"command":"swift build","description":"Build"}}`, "swift build", true},
+		// Copilot CLI: VS Code style payloads use the runtime tool name.
+		{`{"hook_event_name":"PostToolUse","tool_name":"bash","tool_input":{"command":"./gradlew test"}}`, "./gradlew test", true},
+		// Copilot CLI: camelCase events; toolArgs may come as a JSON string.
+		{`{"toolName":"bash","toolArgs":{"command":"xcodebuild test"}}`, "xcodebuild test", true},
+		{`{"toolName":"bash","toolArgs":"{\"command\":\"fastlane beta\"}"}`, "fastlane beta", true},
+		{`{"toolName":"view","toolArgs":{"path":"a"}}`, "", false},
 		{`not json`, "", false},
 	}
 	for _, c := range cases {

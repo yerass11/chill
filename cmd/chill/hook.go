@@ -14,30 +14,47 @@ import (
 	"github.com/yerass11/chill/internal/system"
 )
 
-// hookCommand reads the JSON a coding agent passes to a PreToolUse hook and
-// returns the shell command, if the tool runs one. Claude Code and Codex both
-// send {"tool_name": "Bash", "tool_input": {"command": ...}}.
+// hookCommand reads the JSON a coding agent passes to a hook before or after
+// a tool call and returns the shell command, if the tool runs one. Claude Code
+// and Codex send {"tool_name": "Bash", "tool_input": {"command": ...}}; Gemini
+// CLI names its tool run_shell_command; Copilot CLI sends the runtime name
+// bash, or with camelCase events {"toolName": ..., "toolArgs": ...}, where
+// toolArgs may itself be a JSON string.
 func hookCommand(b []byte) (string, bool) {
 	var in struct {
-		ToolName  string `json:"tool_name"`
-		ToolInput struct {
-			Command json.RawMessage `json:"command"`
-		} `json:"tool_input"`
+		ToolName  string          `json:"tool_name"`
+		ToolInput json.RawMessage `json:"tool_input"`
+		CamelName string          `json:"toolName"`
+		CamelArgs json.RawMessage `json:"toolArgs"`
 	}
 	if json.Unmarshal(b, &in) != nil {
 		return "", false
 	}
-	switch in.ToolName {
-	case "Bash", "exec_command", "shell", "local_shell":
+	name, args := in.ToolName, in.ToolInput
+	if name == "" {
+		name, args = in.CamelName, in.CamelArgs
+	}
+	switch name {
+	case "Bash", "bash", "exec_command", "shell", "local_shell", "run_shell_command":
 	default:
 		return "", false
 	}
+	var str string
+	if json.Unmarshal(args, &str) == nil {
+		args = json.RawMessage(str) // arguments sent as a JSON string
+	}
+	var input struct {
+		Command json.RawMessage `json:"command"`
+	}
+	if json.Unmarshal(args, &input) != nil {
+		return "", false
+	}
 	var s string
-	if json.Unmarshal(in.ToolInput.Command, &s) == nil {
+	if json.Unmarshal(input.Command, &s) == nil {
 		return s, s != ""
 	}
 	var argv []string
-	if json.Unmarshal(in.ToolInput.Command, &argv) == nil && len(argv) > 0 {
+	if json.Unmarshal(input.Command, &argv) == nil && len(argv) > 0 {
 		// ["bash", "-lc", "script"]: the script is the command.
 		if len(argv) == 3 && (argv[1] == "-c" || argv[1] == "-lc") {
 			switch filepath.Base(argv[0]) {

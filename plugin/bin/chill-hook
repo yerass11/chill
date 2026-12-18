@@ -1,5 +1,5 @@
 #!/bin/sh
-# Runs chill for the Claude Code and Codex plugins.
+# Runs chill for the Claude Code, Codex and Copilot CLI plugins and the Gemini CLI extension.
 #
 #   chill-hook session   at session start: install chill if needed
 #   chill-hook hook      before each shell command: wait if it's a heavy build
