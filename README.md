@@ -4,6 +4,10 @@
 
 **Keep your computer cool while AI agents build iOS and Android apps.**
 
+![Three agents start a build at the same moment: two run, the third waits for a free slot](docs/demo.gif)
+
+*Real builds on a 24 GB MacBook: chill runs two at once and the iOS build waits 6 seconds for its turn.*
+
 Run three coding agents at once and they all start `xcodebuild` and `./gradlew`
 at the same moment. The fans spin up, every build crawls, UI tests time out, and
 two agents fight over the same simulator.
@@ -31,6 +35,12 @@ start a little later when the computer is busy.
 ```
 /plugin marketplace add yerass11/chill
 /plugin install chill@chill
+```
+
+or, from a terminal, in one step:
+
+```sh
+claude plugin install chill --marketplace yerass11/chill
 ```
 
 **Codex**
