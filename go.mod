@@ -1,4 +1,4 @@
-module github.com/aS4meone/chill
+module github.com/yerass11/chill
 
 go 1.27.5
 

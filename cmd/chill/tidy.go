@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aS4meone/chill/internal/queue"
+	"github.com/yerass11/chill/internal/queue"
 )
 
 // cmdTidy shuts down the simulators and emulators that no build is using.

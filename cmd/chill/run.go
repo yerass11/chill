@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aS4meone/chill/internal/detect"
-	"github.com/aS4meone/chill/internal/queue"
+	"github.com/yerass11/chill/internal/detect"
+	"github.com/yerass11/chill/internal/queue"
 )
 
 type runOpts struct {

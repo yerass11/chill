@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/aS4meone/chill/internal/queue"
+	"github.com/yerass11/chill/internal/queue"
 )
 
 // version is set at release time with -ldflags "-X main.version=...".

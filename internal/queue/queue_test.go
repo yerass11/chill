@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/aS4meone/chill/internal/detect"
+	"github.com/yerass11/chill/internal/detect"
 )
 
 var t0 = time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)

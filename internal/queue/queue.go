@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aS4meone/chill/internal/detect"
-	"github.com/aS4meone/chill/internal/system"
+	"github.com/yerass11/chill/internal/detect"
+	"github.com/yerass11/chill/internal/system"
 )
 
 // GrantTTL is how long a grant waits for its build to show up. It covers the

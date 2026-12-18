@@ -7,7 +7,7 @@
 #
 # Needs gh, logged in as someone who can push to the repository.
 set -eu
-REPO="${1:-aS4meone/chill}"
+REPO="${1:-yerass11/chill}"
 
 gh api "repos/$REPO" --jq '"Stars: \(.stargazers_count)   Forks: \(.forks_count)   Watchers: \(.subscribers_count)   Open issues: \(.open_issues_count)"'
 echo

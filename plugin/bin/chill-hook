@@ -7,7 +7,7 @@
 # It never stops the agent: if anything goes wrong, the command just runs.
 
 VERSION="0.0.0-dev" # set by scripts/release.sh
-REPO="aS4meone/chill"
+REPO="yerass11/chill"
 # Checksums of the release binaries, set by scripts/release.sh.
 SHA256_darwin_arm64=""
 SHA256_darwin_amd64=""

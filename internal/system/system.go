@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/aS4meone/chill/internal/detect"
+	"github.com/yerass11/chill/internal/detect"
 )
 
 // Procs lists every process with its parent and arguments, and the zombies:

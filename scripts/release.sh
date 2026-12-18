@@ -58,9 +58,9 @@ notes=$(mktemp)
 cat >"$notes" <<EOF
 Install or update the plugin:
 
-- **Claude Code:** \`/plugin marketplace add aS4meone/chill\`, then \`/plugin install chill@chill\` (to update: \`/plugin marketplace update chill\`)
-- **Codex:** \`codex plugin marketplace add aS4meone/chill\`, then install chill from \`/plugins\` and trust its hooks in \`/hooks\` (to update: \`codex plugin marketplace upgrade chill\`)
-- **Command only:** \`curl -fsSL https://raw.githubusercontent.com/aS4meone/chill/main/install.sh | sh\`
+- **Claude Code:** \`/plugin marketplace add yerass11/chill\`, then \`/plugin install chill@chill\` (to update: \`/plugin marketplace update chill\`)
+- **Codex:** \`codex plugin marketplace add yerass11/chill\`, then install chill from \`/plugins\` and trust its hooks in \`/hooks\` (to update: \`codex plugin marketplace upgrade chill\`)
+- **Command only:** \`curl -fsSL https://raw.githubusercontent.com/yerass11/chill/main/install.sh | sh\`
 EOF
 gh release create "v$V" dist/chill-* dist/checksums.txt --title "chill $V" --notes-file "$notes" --generate-notes
 rm -f "$notes"

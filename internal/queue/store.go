@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/aS4meone/chill/internal/detect"
+	"github.com/yerass11/chill/internal/detect"
 )
 
 // Store keeps the State in a file that every chill process on the machine

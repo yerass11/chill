@@ -1,13 +1,13 @@
 #!/bin/sh
 # Installs the chill command:
-#   curl -fsSL https://raw.githubusercontent.com/aS4meone/chill/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/yerass11/chill/main/install.sh | sh
 #
 # It downloads the binary for this computer from the latest GitHub release,
 # checks it against the release's checksums and puts it in ~/.chill/bin.
 # Set CHILL_VERSION=0.1.0 to install a given version.
 set -eu
 
-REPO="aS4meone/chill"
+REPO="yerass11/chill"
 DIR="${CHILL_HOME:-$HOME/.chill}/bin"
 
 case "$(uname -s)" in
@@ -63,8 +63,8 @@ fi
 cat <<'EOF'
 
 To make your agents' builds wait their turn automatically, add the plugin:
-  Claude Code:  /plugin marketplace add aS4meone/chill
+  Claude Code:  /plugin marketplace add yerass11/chill
                 /plugin install chill@chill
-  Codex:        codex plugin marketplace add aS4meone/chill
+  Codex:        codex plugin marketplace add yerass11/chill
                 then install chill from /plugins and trust its hooks in /hooks
 EOF

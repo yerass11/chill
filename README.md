@@ -29,14 +29,14 @@ start a little later when the computer is busy.
 **Claude Code**
 
 ```
-/plugin marketplace add aS4meone/chill
+/plugin marketplace add yerass11/chill
 /plugin install chill@chill
 ```
 
 **Codex**
 
 ```
-codex plugin marketplace add aS4meone/chill
+codex plugin marketplace add yerass11/chill
 ```
 
 Then install **chill** from `/plugins` and trust its hooks in `/hooks`.
@@ -48,7 +48,7 @@ checks it against the checksum in the plugin.
 **Just the command**, for your terminal and scripts:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/aS4meone/chill/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/yerass11/chill/main/install.sh | sh
 ```
 
 ## What you'll see

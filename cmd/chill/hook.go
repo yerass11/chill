@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/aS4meone/chill/internal/detect"
-	"github.com/aS4meone/chill/internal/queue"
-	"github.com/aS4meone/chill/internal/system"
+	"github.com/yerass11/chill/internal/detect"
+	"github.com/yerass11/chill/internal/queue"
+	"github.com/yerass11/chill/internal/system"
 )
 
 // hookCommand reads the JSON a coding agent passes to a PreToolUse hook and
