@@ -1,0 +1,171 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"os/exec"
+	"runtime"
+	"sort"
+	"strings"
+
+	"github.com/aS4meone/chill/internal/detect"
+	"github.com/aS4meone/chill/internal/queue"
+	"github.com/aS4meone/chill/internal/system"
+)
+
+// looker reads what runs on the machine. It remembers the list of simulators,
+// so that "name=iPhone 17" and "id=<UDID>" are seen as the same device.
+type looker struct {
+	sims   []simulator
+	loaded bool
+}
+
+type simulator struct {
+	Name, UDID, State, Runtime string
+}
+
+func (l *looker) look() (queue.View, queue.Machine) {
+	procs, zombies, _ := system.Procs()
+	// Tests replace the machine's processes with a fixed list, so that builds
+	// running on the developer's computer don't get in their way.
+	if path := os.Getenv("CHILL_TEST_PS"); path != "" {
+		b, _ := os.ReadFile(path)
+		procs = detect.ParsePS(string(b))
+	}
+	tree := detect.NewTree(procs)
+	builds := detect.RunningBuilds(procs, system.Info)
+	for i := range builds {
+		builds[i].Devices = l.canon(builds[i].Devices)
+	}
+	alive := func(pid int) bool { return system.Alive(pid) && !zombies[pid] }
+	return queue.View{Builds: builds, Alive: alive, DescendsFrom: tree.DescendsFrom}, system.ReadMachine()
+}
+
+// canon turns simulator names into UDIDs, so one device has one spelling.
+func (l *looker) canon(devices []string) []string {
+	var out []string
+	for _, d := range devices {
+		if name, ok := strings.CutPrefix(d, "ios:name="); ok {
+			if udid := l.udidFor(name); udid != "" {
+				d = "ios:id=" + udid
+			}
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+// udidFor picks the simulator xcodebuild would pick for a name: a booted one,
+// or else the one with the newest OS.
+func (l *looker) udidFor(name string) string {
+	l.load()
+	var best *simulator
+	for i := range l.sims {
+		s := &l.sims[i]
+		if s.Name != name {
+			continue
+		}
+		if best == nil || s.State == "Booted" && best.State != "Booted" ||
+			(s.State == "Booted") == (best.State == "Booted") && newerRuntime(s.Runtime, best.Runtime) {
+			best = s
+		}
+	}
+	if best == nil {
+		return ""
+	}
+	return best.UDID
+}
+
+// nameOf is the simulator's name for a canonical device, for display.
+func (l *looker) nameOf(device string) string {
+	if udid, ok := strings.CutPrefix(device, "ios:id="); ok {
+		l.load()
+		for _, s := range l.sims {
+			if s.UDID == udid {
+				return s.Name
+			}
+		}
+		return udid
+	}
+	if device == "android:*" {
+		return "all Android devices"
+	}
+	if serial, ok := strings.CutPrefix(device, "android:"); ok {
+		return serial
+	}
+	return strings.TrimPrefix(device, "ios:name=")
+}
+
+func (l *looker) load() {
+	if l.loaded {
+		return
+	}
+	l.loaded = true
+	l.sims = listSimulators(false)
+}
+
+// listSimulators asks simctl for the simulators of this Mac.
+func listSimulators(bootedOnly bool) []simulator {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	args := []string{"simctl", "list", "devices", "-j"}
+	if bootedOnly {
+		args = []string{"simctl", "list", "devices", "booted", "-j"}
+	}
+	out, err := exec.Command("xcrun", args...).Output()
+	if err != nil {
+		return nil
+	}
+	var list struct {
+		Devices map[string][]struct {
+			Name        string `json:"name"`
+			UDID        string `json:"udid"`
+			State       string `json:"state"`
+			IsAvailable bool   `json:"isAvailable"`
+		} `json:"devices"`
+	}
+	if json.Unmarshal(out, &list) != nil {
+		return nil
+	}
+	var sims []simulator
+	for rt, devices := range list.Devices {
+		for _, d := range devices {
+			if d.IsAvailable || d.State == "Booted" {
+				sims = append(sims, simulator{Name: d.Name, UDID: d.UDID, State: d.State, Runtime: rt})
+			}
+		}
+	}
+	sort.Slice(sims, func(i, j int) bool { return sims[i].Name < sims[j].Name })
+	return sims
+}
+
+// newerRuntime compares runtime ids such as
+// com.apple.CoreSimulator.SimRuntime.iOS-26-5 by their version numbers.
+func newerRuntime(a, b string) bool {
+	va, vb := runtimeVersion(a), runtimeVersion(b)
+	for i := 0; i < len(va) && i < len(vb); i++ {
+		if va[i] != vb[i] {
+			return va[i] > vb[i]
+		}
+	}
+	return len(va) > len(vb)
+}
+
+func runtimeVersion(rt string) []int {
+	var out []int
+	n, in := 0, false
+	for _, r := range rt[strings.LastIndexByte(rt, '.')+1:] {
+		if r >= '0' && r <= '9' {
+			n = n*10 + int(r-'0')
+			in = true
+		} else if in {
+			out = append(out, n)
+			n, in = 0, false
+		}
+	}
+	if in {
+		out = append(out, n)
+	}
+	return out
+}

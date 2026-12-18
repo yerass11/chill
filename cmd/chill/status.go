@@ -1,0 +1,103 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/aS4meone/chill/internal/queue"
+)
+
+type statusJSON struct {
+	Version  string     `json:"version"`
+	Limit    int        `json:"limit"`
+	Reason   string     `json:"reason"`
+	Running  []itemJSON `json:"running"`
+	Starting []itemJSON `json:"starting"`
+	Waiting  []itemJSON `json:"waiting"`
+}
+
+type itemJSON struct {
+	ID      int      `json:"id,omitempty"`
+	PID     int      `json:"pid"`
+	Label   string   `json:"label"`
+	Devices []string `json:"devices,omitempty"`
+	Seconds int      `json:"seconds,omitempty"`
+}
+
+func cmdStatus(args []string) int {
+	asJSON := len(args) > 0 && args[0] == "--json"
+	l := &looker{}
+	v, m := l.look()
+	limit, reason := queue.Limit(m, maxOverride())
+	s, err := store().Load()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "chill status:", err)
+		return 1
+	}
+	queue.Prune(&s, time.Now(), v)
+
+	out := statusJSON{Version: version, Limit: limit, Reason: reason}
+	for _, b := range v.Builds {
+		out.Running = append(out.Running, itemJSON{PID: b.PID, Label: b.Label, Devices: b.Devices})
+	}
+	for _, g := range s.Granted {
+		out.Starting = append(out.Starting, itemJSON{ID: g.ID, PID: g.Owner, Label: g.Label, Devices: g.Devices, Seconds: int(time.Since(g.Since).Seconds())})
+	}
+	for _, w := range s.Waiting {
+		out.Waiting = append(out.Waiting, itemJSON{ID: w.ID, PID: w.PID, Label: w.Label, Devices: w.Devices, Seconds: int(time.Since(w.Since).Seconds())})
+	}
+	if asJSON {
+		b, _ := json.MarshalIndent(out, "", "  ")
+		fmt.Println(string(b))
+		return 0
+	}
+
+	fmt.Printf("chill %s · up to %d %s at a time (%s)\n", version, limit, plural(limit, "build", "builds"), reason)
+	section := func(title string, items []itemJSON, numbered bool) {
+		if len(items) == 0 {
+			return
+		}
+		fmt.Printf("\n%s (%d):\n", title, len(items))
+		for i, it := range items {
+			prefix := "  "
+			if numbered {
+				prefix = fmt.Sprintf("  %d. ", i+1)
+			}
+			line := prefix + it.Label
+			if len(it.Devices) > 0 {
+				var names []string
+				for _, d := range it.Devices {
+					names = append(names, l.nameOf(d))
+				}
+				line += "  [" + strings.Join(names, ", ") + "]"
+			}
+			if it.Seconds > 0 {
+				line += "  " + (time.Duration(it.Seconds) * time.Second).String()
+			}
+			fmt.Println(line)
+		}
+	}
+	section("Running", out.Running, false)
+	section("Starting", out.Starting, false)
+	section("Waiting", out.Waiting, true)
+	if len(out.Running)+len(out.Starting)+len(out.Waiting) == 0 {
+		fmt.Println("\nNo builds running or waiting.")
+	}
+	if h := readHistory(5); len(h) > 0 {
+		fmt.Println("\nRecent waits:")
+		for _, e := range h {
+			fmt.Printf("  %s  waited %-7s %s\n", e.At.Local().Format("Jan 2 15:04"), (time.Duration(e.WaitedSeconds) * time.Second).String(), e.Label)
+		}
+	}
+	return 0
+}
+
+func plural(n int, one, many string) string {
+	if n == 1 {
+		return one
+	}
+	return many
+}

@@ -1,0 +1,148 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/aS4meone/chill/internal/detect"
+	"github.com/aS4meone/chill/internal/queue"
+	"github.com/aS4meone/chill/internal/system"
+)
+
+// hookCommand reads the JSON a coding agent passes to a PreToolUse hook and
+// returns the shell command, if the tool runs one. Claude Code and Codex both
+// send {"tool_name": "Bash", "tool_input": {"command": ...}}.
+func hookCommand(b []byte) (string, bool) {
+	var in struct {
+		ToolName  string `json:"tool_name"`
+		ToolInput struct {
+			Command json.RawMessage `json:"command"`
+		} `json:"tool_input"`
+	}
+	if json.Unmarshal(b, &in) != nil {
+		return "", false
+	}
+	switch in.ToolName {
+	case "Bash", "exec_command", "shell", "local_shell":
+	default:
+		return "", false
+	}
+	var s string
+	if json.Unmarshal(in.ToolInput.Command, &s) == nil {
+		return s, s != ""
+	}
+	var argv []string
+	if json.Unmarshal(in.ToolInput.Command, &argv) == nil && len(argv) > 0 {
+		// ["bash", "-lc", "script"]: the script is the command.
+		if len(argv) == 3 && (argv[1] == "-c" || argv[1] == "-lc") {
+			switch filepath.Base(argv[0]) {
+			case "sh", "bash", "zsh", "dash":
+				return argv[2], true
+			}
+		}
+		return strings.Join(argv, " "), true
+	}
+	return "", false
+}
+
+// cmdHook runs as an agent's PreToolUse hook. It never blocks a command for
+// good and never fails it: on any problem the command just runs.
+func cmdHook(stdin io.Reader) int {
+	if disabled() {
+		return 0
+	}
+	b, err := io.ReadAll(io.LimitReader(stdin, 1<<20))
+	if err != nil {
+		return 0
+	}
+	command, ok := hookCommand(b)
+	if !ok || strings.Contains(command, "chill run") {
+		return 0
+	}
+	job, heavy := detect.Classify(command)
+	if !heavy {
+		return 0
+	}
+
+	// The build will run under the agent, which started this hook through a shell.
+	pid := os.Getpid()
+	owner := os.Getppid()
+	if procs, _, err := system.Procs(); err == nil {
+		if a := detect.NewTree(procs).AgentOf(pid); a > 0 {
+			owner = a
+		}
+	}
+
+	maxWait := 30 * time.Minute
+	if d, err := time.ParseDuration(os.Getenv("CHILL_MAX_WAIT")); err == nil && d > 0 {
+		maxWait = d
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), maxWait)
+	defer cancel()
+
+	l := &looker{}
+	w := queue.Waiter{Store: store(), Look: l.look, Override: maxOverride()}
+	res, err := w.Wait(ctx, queue.Entry{PID: pid, Owner: owner, Label: job.Label, Devices: l.canon(job.Devices)})
+	if err == nil && res.Waited >= time.Second {
+		remember(job.Label, res.Waited, "agent")
+	}
+	return 0
+}
+
+// remember adds a wait to ~/.chill/history.jsonl, which chill status shows.
+func remember(label string, waited time.Duration, via string) {
+	path := filepath.Join(home(), "history.jsonl")
+	line, _ := json.Marshal(historyEntry{At: time.Now(), Label: label, WaitedSeconds: int(waited.Seconds()), Via: via})
+	_ = os.MkdirAll(home(), 0o700)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return
+	}
+	f.Write(append(line, '\n'))
+	f.Close()
+	trimHistory(path, 1000, 500)
+}
+
+type historyEntry struct {
+	At            time.Time `json:"at"`
+	Label         string    `json:"label"`
+	WaitedSeconds int       `json:"waited_s"`
+	Via           string    `json:"via"`
+}
+
+// trimHistory keeps the file from growing forever: past max lines it keeps the
+// last keep.
+func trimHistory(path string, max, keep int) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	if len(lines) <= max {
+		return
+	}
+	_ = os.WriteFile(path, []byte(strings.Join(lines[len(lines)-keep:], "\n")+"\n"), 0o600)
+}
+
+func readHistory(n int) []historyEntry {
+	b, err := os.ReadFile(filepath.Join(home(), "history.jsonl"))
+	if err != nil {
+		return nil
+	}
+	var out []historyEntry
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		var h historyEntry
+		if json.Unmarshal([]byte(line), &h) == nil {
+			out = append(out, h)
+		}
+	}
+	if len(out) > n {
+		out = out[len(out)-n:]
+	}
+	return out
+}

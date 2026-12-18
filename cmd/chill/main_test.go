@@ -1,0 +1,158 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestHookCommand(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{`{"tool_name":"Bash","tool_input":{"command":"xcodebuild build"}}`, "xcodebuild build", true},
+		{`{"tool_name":"Bash","tool_input":{"command":["bash","-lc","./gradlew test"]}}`, "./gradlew test", true},
+		{`{"tool_name":"Bash","tool_input":{"command":["./gradlew","test"]}}`, "./gradlew test", true},
+		{`{"tool_name":"Edit","tool_input":{"file_path":"a"}}`, "", false},
+		{`not json`, "", false},
+	}
+	for _, c := range cases {
+		got, ok := hookCommand([]byte(c.in))
+		if got != c.want || ok != c.ok {
+			t.Errorf("hookCommand(%s) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestSplitRunArgs(t *testing.T) {
+	opts, cmd, err := splitRunArgs([]string{"--label", "UI tests", "--device", "ios:name=iPhone 17", "--", "./test.sh", "-v"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.label != "UI tests" || len(opts.devices) != 1 || opts.devices[0] != "ios:name=iPhone 17" {
+		t.Errorf("opts = %+v", opts)
+	}
+	if strings.Join(cmd, " ") != "./test.sh -v" {
+		t.Errorf("cmd = %q", cmd)
+	}
+	if _, _, err := splitRunArgs([]string{"--label"}); err == nil {
+		t.Error("want an error for --label without a value")
+	}
+	if _, cmd, _ := splitRunArgs([]string{"make", "build"}); strings.Join(cmd, " ") != "make build" {
+		t.Errorf("without --, cmd = %q", cmd)
+	}
+}
+
+// buildChill compiles the command into a temporary folder.
+func buildChill(t *testing.T) string {
+	t.Helper()
+	empty := filepath.Join(t.TempDir(), "ps.txt")
+	os.WriteFile(empty, nil, 0o600)
+	t.Setenv("CHILL_TEST_PS", empty)
+	bin := filepath.Join(t.TempDir(), "chill")
+	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go build: %v\n%s", err, out)
+	}
+	return bin
+}
+
+func TestRunTakesTurnsWithLimitOne(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := buildChill(t)
+	home := t.TempDir()
+	marks := filepath.Join(t.TempDir(), "marks")
+	// Each job writes when it starts and ends; with a limit of 1 they must not overlap.
+	job := func(name string) *exec.Cmd {
+		c := exec.Command(bin, "run", "--label", name, "--", "sh", "-c",
+			"echo start-"+name+" >> "+marks+"; sleep 1; echo end-"+name+" >> "+marks)
+		c.Env = append(os.Environ(), "CHILL_HOME="+home, "CHILL_MAX=1")
+		return c
+	}
+	a, b := job("a"), job("b")
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(300 * time.Millisecond)
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(marks)
+	want := "start-a\nend-a\nstart-b\nend-b\n"
+	if string(got) != want {
+		t.Errorf("order:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRunPassesExitCode(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := buildChill(t)
+	c := exec.Command(bin, "run", "--", "sh", "-c", "exit 7")
+	c.Env = append(os.Environ(), "CHILL_HOME="+t.TempDir())
+	err := c.Run()
+	ee, ok := err.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 7 {
+		t.Errorf("err = %v, want exit code 7", err)
+	}
+}
+
+func TestHookLetsLightCommandsThroughAtOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := buildChill(t)
+	c := exec.Command(bin, "hook")
+	c.Env = append(os.Environ(), "CHILL_HOME="+t.TempDir())
+	c.Stdin = strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"ls -la"}}`)
+	start := time.Now()
+	out, err := c.Output()
+	if err != nil || len(out) != 0 {
+		t.Errorf("out=%q err=%v", out, err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("took %v", d)
+	}
+}
+
+func TestHookWaitsForARunningBuild(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin := buildChill(t)
+	home := t.TempDir()
+	env := append(os.Environ(), "CHILL_HOME="+home, "CHILL_MAX=1")
+	// chill run holds the only place for 2 seconds.
+	holder := exec.Command(bin, "run", "--", "sleep", "2")
+	holder.Env = env
+	if err := holder.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(400 * time.Millisecond)
+	hook := exec.Command(bin, "hook")
+	hook.Env = env
+	hook.Stdin = strings.NewReader(`{"tool_name":"Bash","tool_input":{"command":"./gradlew assembleDebug"}}`)
+	start := time.Now()
+	if out, err := hook.Output(); err != nil || len(out) != 0 {
+		t.Fatalf("out=%q err=%v", out, err)
+	}
+	waited := time.Since(start)
+	holder.Wait()
+	if waited < time.Second {
+		t.Errorf("hook returned after %v; it should wait for the running job", waited)
+	}
+}

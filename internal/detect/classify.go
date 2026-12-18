@@ -1,0 +1,339 @@
+// Package detect recognizes heavy mobile builds: in a shell command an agent is
+// about to run, and in the list of processes running on the machine.
+package detect
+
+import (
+	"path/filepath"
+	"strings"
+)
+
+// Job is a heavy command: a build or test run that should wait for its turn.
+type Job struct {
+	Kind    string   // ios, android, swift, flutter, fastlane, react-native, expo
+	Label   string   // short human-readable command
+	Devices []string // devices it needs alone, such as "ios:name=iPhone 17" or "android:*"
+}
+
+// Classify reports whether a shell command line starts a heavy build, and which
+// devices that build will use.
+func Classify(command string) (Job, bool) {
+	var job Job
+	found := false
+	for _, seg := range splitCommands(command) {
+		kind, words, env := classifySegment(seg)
+		if kind == "" {
+			continue
+		}
+		if !found {
+			job.Kind = kind
+			job.Label = label(words)
+			found = true
+		}
+		for _, d := range devicesFor(kind, words, env) {
+			job.Devices = appendUnique(job.Devices, d)
+		}
+	}
+	return job, found
+}
+
+// classifySegment looks at one simple command (no ;, &&, | and so on). It returns
+// the kind of build, the words from the build tool on, and the environment set
+// in front of it.
+func classifySegment(seg []string) (string, []string, map[string]string) {
+	env := map[string]string{}
+	words := stripPrefixes(seg, env)
+	if len(words) == 0 {
+		return "", nil, nil
+	}
+	head := filepath.Base(words[0])
+	args := words[1:]
+	switch head {
+	case "xcodebuild":
+		if hasAny(args, xcodebuildQuickFlags) {
+			return "", nil, nil
+		}
+		return "ios", words, env
+	case "gradlew", "gradle":
+		if len(tasks(args)) == 0 || hasAny(args, gradleQuickFlags) {
+			return "", nil, nil
+		}
+		return "android", words, env
+	case "swift":
+		if len(args) > 0 && (args[0] == "build" || args[0] == "test") {
+			return "swift", words, env
+		}
+	case "flutter":
+		if sub := firstPlain(args); sub == "build" || sub == "run" || sub == "drive" {
+			return "flutter", words, env
+		}
+	case "fastlane":
+		if len(args) > 0 && !fastlaneQuick[args[0]] {
+			return "fastlane", words, env
+		}
+	case "react-native":
+		switch firstPlain(args) {
+		case "run-ios", "run-android", "build-ios", "build-android":
+			return "react-native", words, env
+		}
+	case "expo":
+		switch firstPlain(args) {
+		case "run:ios", "run:android":
+			return "expo", words, env
+		}
+	}
+	return "", nil, nil
+}
+
+var xcodebuildQuickFlags = []string{
+	"-version", "-list", "-showsdks", "-showdestinations", "-showBuildSettings",
+	"-showTestPlans", "-help", "-usage", "-checkFirstLaunchStatus", "-runFirstLaunch",
+	"-showComponent", "-license",
+}
+
+var gradleQuickFlags = []string{"--stop", "--status", "--version", "-v", "--help", "-h", "-?"}
+
+var fastlaneQuick = map[string]bool{
+	"lanes": true, "list": true, "env": true, "help": true, "--help": true, "-h": true,
+	"--version": true, "-v": true, "init": true, "actions": true, "action": true,
+	"docs": true, "search_plugins": true, "add_plugin": true, "install_plugins": true,
+	"update_plugins": true, "update_fastlane": true,
+}
+
+// stripPrefixes drops what runs in front of the real command: variable
+// assignments (kept in env) and wrappers such as time, nice, env, npx or xcrun.
+func stripPrefixes(words []string, env map[string]string) []string {
+	for len(words) > 0 {
+		w := words[0]
+		if name, value, ok := assignment(w); ok {
+			env[name] = value
+			words = words[1:]
+			continue
+		}
+		switch filepath.Base(w) {
+		case "time", "command", "exec", "caffeinate", "xcrun", "npx", "bunx", "pnpx", "env":
+			words = skipFlags(words[1:])
+		case "nice":
+			words = words[1:]
+			if len(words) > 1 && words[0] == "-n" {
+				words = words[2:]
+			}
+			words = skipFlags(words)
+		case "arch":
+			words = skipFlags(words[1:])
+		case "bundle", "pnpm", "yarn", "npm":
+			words = words[1:]
+			if len(words) > 0 && (words[0] == "exec" || words[0] == "run" || words[0] == "dlx") {
+				words = words[1:]
+			}
+		default:
+			return words
+		}
+	}
+	return words
+}
+
+func skipFlags(words []string) []string {
+	for len(words) > 0 && strings.HasPrefix(words[0], "-") {
+		words = words[1:]
+	}
+	return words
+}
+
+func assignment(w string) (string, string, bool) {
+	i := strings.IndexByte(w, '=')
+	if i <= 0 {
+		return "", "", false
+	}
+	for j, r := range w[:i] {
+		if !(r == '_' || r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || j > 0 && r >= '0' && r <= '9') {
+			return "", "", false
+		}
+	}
+	return w[:i], w[i+1:], true
+}
+
+func devicesFor(kind string, words []string, env map[string]string) []string {
+	switch kind {
+	case "ios":
+		return iosDestinations(words[1:])
+	case "android":
+		for _, t := range tasks(words[1:]) {
+			name := t[strings.LastIndexByte(t, ':')+1:]
+			if strings.HasPrefix(name, "connected") || strings.HasPrefix(name, "install") || strings.HasPrefix(name, "uninstall") {
+				if serial := env["ANDROID_SERIAL"]; serial != "" {
+					return []string{"android:" + serial}
+				}
+				return []string{"android:*"}
+			}
+		}
+	}
+	return nil
+}
+
+// iosDestinations reads xcodebuild's -destination arguments.
+func iosDestinations(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		var spec string
+		switch {
+		case args[i] == "-destination" && i+1 < len(args):
+			spec = args[i+1]
+			i++
+		case strings.HasPrefix(args[i], "-destination="):
+			spec = strings.TrimPrefix(args[i], "-destination=")
+		default:
+			continue
+		}
+		if d := iosDevice(spec); d != "" {
+			out = appendUnique(out, d)
+		}
+	}
+	return out
+}
+
+func iosDevice(spec string) string {
+	fields := map[string]string{}
+	for _, part := range strings.Split(spec, ",") {
+		if k, v, ok := strings.Cut(part, "="); ok {
+			fields[strings.TrimSpace(k)] = strings.TrimSpace(v)
+		}
+	}
+	if _, generic := fields["generic/platform"]; generic {
+		return ""
+	}
+	if id := fields["id"]; id != "" {
+		return "ios:id=" + id
+	}
+	if name := fields["name"]; name != "" {
+		return "ios:name=" + name
+	}
+	return ""
+}
+
+// tasks returns the Gradle arguments that are tasks, not options.
+func tasks(args []string) []string {
+	var out []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") {
+			// Options that take a separate value.
+			switch a {
+			case "-p", "--project-dir", "-x", "--exclude-task", "-b", "--build-file", "-c", "--settings-file", "-g", "--gradle-user-home", "-I", "--init-script":
+				i++
+			}
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func firstPlain(args []string) string {
+	for _, a := range args {
+		if !strings.HasPrefix(a, "-") {
+			return a
+		}
+	}
+	return ""
+}
+
+func hasAny(args []string, flags []string) bool {
+	for _, a := range args {
+		for _, f := range flags {
+			if a == f {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func label(words []string) string {
+	if len(words) > 0 {
+		words = append([]string{filepath.Base(words[0])}, words[1:]...)
+	}
+	s := strings.Join(words, " ")
+	if len(s) > 100 {
+		s = s[:97] + "..."
+	}
+	return s
+}
+
+func appendUnique(list []string, s string) []string {
+	for _, x := range list {
+		if x == s {
+			return list
+		}
+	}
+	return append(list, s)
+}
+
+// splitCommands splits a shell command line into simple commands, each a list of
+// words with quotes removed. It understands quotes, backslashes and the
+// operators ; & && || | ( ) and newlines; it does not expand anything.
+func splitCommands(line string) [][]string {
+	var (
+		cmds  [][]string
+		words []string
+		cur   strings.Builder
+		inTok bool
+	)
+	endWord := func() {
+		if inTok {
+			words = append(words, cur.String())
+			cur.Reset()
+			inTok = false
+		}
+	}
+	endCmd := func() {
+		endWord()
+		if len(words) > 0 {
+			cmds = append(cmds, words)
+			words = nil
+		}
+	}
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		switch {
+		case c == '\'':
+			inTok = true
+			j := strings.IndexByte(line[i+1:], '\'')
+			if j < 0 {
+				cur.WriteString(line[i+1:])
+				i = len(line)
+			} else {
+				cur.WriteString(line[i+1 : i+1+j])
+				i += j + 1
+			}
+		case c == '"':
+			inTok = true
+			for i++; i < len(line) && line[i] != '"'; i++ {
+				if line[i] == '\\' && i+1 < len(line) && strings.IndexByte("\"\\$`", line[i+1]) >= 0 {
+					i++
+				}
+				cur.WriteByte(line[i])
+			}
+		case c == '\\' && i+1 < len(line):
+			inTok = true
+			i++
+			if line[i] != '\n' {
+				cur.WriteByte(line[i])
+			}
+		case c == ' ' || c == '\t':
+			endWord()
+		case c == ';' || c == '&' || c == '|' || c == '\n' || c == '(' || c == ')':
+			endCmd()
+		case c == '#' && !inTok:
+			// A comment runs to the end of the line.
+			for i < len(line) && line[i] != '\n' {
+				i++
+			}
+			endCmd()
+		default:
+			inTok = true
+			cur.WriteByte(c)
+		}
+	}
+	endCmd()
+	return cmds
+}

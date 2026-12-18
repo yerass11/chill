@@ -1,0 +1,184 @@
+package queue
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/aS4meone/chill/internal/detect"
+)
+
+// Store keeps the State in a file that every chill process on the machine
+// shares, guarded by a file lock.
+type Store struct {
+	Dir string
+}
+
+func (st Store) statePath() string { return filepath.Join(st.Dir, "state.json") }
+
+// Load reads the state without locking. A missing or unreadable file is an
+// empty queue: the state only describes the next few minutes.
+func (st Store) Load() (State, error) {
+	var s State
+	b, err := os.ReadFile(st.statePath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return s, err
+	}
+	if json.Unmarshal(b, &s) != nil {
+		return State{NextID: s.NextID}, nil
+	}
+	return s, nil
+}
+
+// Update locks the state, lets fn change it and writes it back.
+func (st Store) Update(fn func(*State) error) error {
+	if err := os.MkdirAll(st.Dir, 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(st.Dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+
+	s, err := st.Load()
+	if err != nil {
+		return err
+	}
+	if err := fn(&s); err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(s, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(st.Dir, "state-*.json")
+	if err != nil {
+		return err
+	}
+	if _, err := tmp.Write(b); err != nil {
+		tmp.Close()
+		os.Remove(tmp.Name())
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		os.Remove(tmp.Name())
+		return err
+	}
+	return os.Rename(tmp.Name(), st.statePath())
+}
+
+// Status is what a waiter knows about its wait.
+type Status struct {
+	ID       int
+	Position int // place in the queue, from 1
+	Active   int // builds running or about to start
+	Limit    int
+	Reason   string // why the limit is what it is
+	Running  []detect.Build
+	Waited   time.Duration
+}
+
+// Result is how a wait ended.
+type Result struct {
+	ID      int
+	Granted bool // false when the wait was cancelled: the command then runs anyway
+	Waited  time.Duration
+}
+
+// Waiter waits for a turn.
+type Waiter struct {
+	Store    Store
+	Look     func() (View, Machine) // what runs now, and the machine
+	Override int                    // CHILL_MAX, 0 for automatic
+	Now      func() time.Time
+	Sleep    func(time.Duration)
+	OnWait   func(Status) // called after each look that didn't give the turn
+}
+
+// Interval is how often a waiter looks again.
+const Interval = time.Second
+
+// Wait puts e in the queue and returns once it may start or ctx ends.
+func (w Waiter) Wait(ctx context.Context, e Entry) (Result, error) {
+	now := w.Now
+	if now == nil {
+		now = time.Now
+	}
+	sleep := w.Sleep
+	if sleep == nil {
+		sleep = func(d time.Duration) {
+			select {
+			case <-ctx.Done():
+			case <-time.After(d):
+			}
+		}
+	}
+	start := now()
+	e.Since = start
+	var res Result
+	if err := w.Store.Update(func(s *State) error {
+		res.ID = Add(s, e)
+		return nil
+	}); err != nil {
+		return res, err
+	}
+	defer func() {
+		if !res.Granted {
+			_ = w.Store.Update(func(s *State) error {
+				Remove(s, res.ID)
+				return nil
+			})
+		}
+	}()
+
+	for {
+		if ctx.Err() != nil {
+			res.Waited = now().Sub(start)
+			return res, nil
+		}
+		v, m := w.Look()
+		limit, reason := Limit(m, w.Override)
+		st := Status{ID: res.ID, Limit: limit, Reason: reason, Running: v.Builds}
+		err := w.Store.Update(func(s *State) error {
+			Prune(s, now(), v)
+			if Position(s, res.ID) == 0 {
+				// Pruned by mistake (say, the PID looked dead): wait again.
+				e.ID = res.ID
+				s.Waiting = append(s.Waiting, e)
+			}
+			if CanStart(s, res.ID, limit, v) {
+				Grant(s, res.ID, now(), v)
+				res.Granted = true
+				return nil
+			}
+			st.Position = Position(s, res.ID)
+			st.Active = Active(s, v)
+			return nil
+		})
+		if err != nil {
+			return res, err
+		}
+		res.Waited = now().Sub(start)
+		if res.Granted {
+			return res, nil
+		}
+		st.Waited = res.Waited
+		if w.OnWait != nil {
+			w.OnWait(st)
+		}
+		sleep(Interval)
+	}
+}
