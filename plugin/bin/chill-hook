@@ -6,13 +6,13 @@
 #
 # It never stops the agent: if anything goes wrong, the command just runs.
 
-VERSION="0.0.0-dev" # set by scripts/release.sh
+VERSION="0.1.0" # set by scripts/release.sh
 REPO="yerass11/chill"
 # Checksums of the release binaries, set by scripts/release.sh.
-SHA256_darwin_arm64=""
-SHA256_darwin_amd64=""
-SHA256_linux_arm64=""
-SHA256_linux_amd64=""
+SHA256_darwin_arm64="3ef1a94193eac9ff2e5edc9daf7769eee5129e777ff7f491679f783c2a2da703"
+SHA256_darwin_amd64="da8532f3bd6b964e446b8cc48438204ff78a63fe66217c38a097a57946053ea5"
+SHA256_linux_arm64="ba8aea2fa9f0f44752ecc67ee5e48baf021f5dc9b682999613fbaffe9c8d87db"
+SHA256_linux_amd64="5fc9b1ca312c9151dde0fa778fc8eb8afaae66b76c4b02a846fed1295ad1dff7"
 
 CHILL_DIR="${CHILL_HOME:-$HOME/.chill}"
 BIN="$CHILL_DIR/bin/chill-$VERSION"
