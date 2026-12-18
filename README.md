@@ -75,7 +75,6 @@ Then restart Antigravity; chill shows up in **Plugins > Installed**. To update:
 gemini extensions install https://github.com/yerass11/chill
 ```
 
-
 The plugin downloads the `chill` binary for your computer the first time a
 session starts (macOS or Linux, Apple silicon, Intel, arm64 or x86-64) and
 checks it against the checksum in the plugin.
