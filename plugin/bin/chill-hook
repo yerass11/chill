@@ -6,13 +6,13 @@
 #
 # It never stops the agent: if anything goes wrong, the command just runs.
 
-VERSION="0.1.0" # set by scripts/release.sh
+VERSION="0.1.1" # set by scripts/release.sh
 REPO="yerass11/chill"
 # Checksums of the release binaries, set by scripts/release.sh.
-SHA256_darwin_arm64="3ef1a94193eac9ff2e5edc9daf7769eee5129e777ff7f491679f783c2a2da703"
-SHA256_darwin_amd64="da8532f3bd6b964e446b8cc48438204ff78a63fe66217c38a097a57946053ea5"
-SHA256_linux_arm64="ba8aea2fa9f0f44752ecc67ee5e48baf021f5dc9b682999613fbaffe9c8d87db"
-SHA256_linux_amd64="5fc9b1ca312c9151dde0fa778fc8eb8afaae66b76c4b02a846fed1295ad1dff7"
+SHA256_darwin_arm64="3f733cc6b3a24641c7bc5ec7f39f5eca40d46dab37689e5925bce2afab097b8a"
+SHA256_darwin_amd64="b052c7b7c1d88b1f0f1a65acfcbae9ea1cbd8abddd7650394c276935efcce6d6"
+SHA256_linux_arm64="e6afaa0afdf743fb2a8b2654698e7bed4cf7609e9e6f01f9b16a60bdeb0e0abe"
+SHA256_linux_amd64="6fd0585ac89fb501111a6622ff25bd96453a70bde250d6f1fb70d7419e6c3356"
 
 CHILL_DIR="${CHILL_HOME:-$HOME/.chill}"
 BIN="$CHILL_DIR/bin/chill-$VERSION"
