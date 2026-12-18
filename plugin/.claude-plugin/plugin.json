@@ -1,6 +1,6 @@
 {
   "name": "chill",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Keeps your computer cool while AI agents build iOS and Android apps: heavy builds (xcodebuild, Gradle, flutter, fastlane...) wait for their turn, and each simulator or emulator serves one build at a time.",
   "author": {
     "name": "yerass11",
