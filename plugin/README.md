@@ -1,9 +1,9 @@
 # chill
 
-Keep your computer cool while AI agents build iOS and Android apps.
+Keep your computer cool while AI agents build.
 
-When several agents work at once, they start `xcodebuild` and `./gradlew` at the
-same moment: the computer overheats, every build crawls, and two agents fight
+When several agents work at once, they start `xcodebuild`, `./gradlew`,
+`cargo test` or `npm run build` at the same moment: the computer overheats, every build crawls, and two agents fight
 over the same simulator. chill puts those builds in line. Heavy builds wait for
 their turn, as many run at once as your memory and temperature allow, and each
 simulator or emulator serves one build at a time. Commands run unchanged.

@@ -2,7 +2,7 @@
   "name": "chill",
   "displayName": "chill",
   "version": "0.3.0",
-  "description": "A build queue for parallel agents: heavy iOS and Android builds wait for their turn, so the computer stays cool and each simulator serves one build at a time.",
+  "description": "A build queue for parallel agents: heavy builds and test runs (iOS, Android, Rust, Go, Docker, web, JS and Python tests) wait for their turn, so the computer stays cool and each simulator serves one build at a time.",
   "logo": "plugin/assets/icon.png",
   "author": {
     "name": "yerass11",
@@ -11,5 +11,5 @@
   "homepage": "https://github.com/yerass11/chill",
   "repository": "https://github.com/yerass11/chill",
   "license": "MIT",
-  "keywords": ["ios", "android", "xcodebuild", "gradle", "simulator", "emulator", "build-queue"]
+  "keywords": ["ios", "android", "xcodebuild", "gradle", "simulator", "emulator", "build-queue", "rust", "docker", "build", "tests"]
 }

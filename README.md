@@ -2,15 +2,16 @@
 
 # chill
 
-**Keep your computer cool while AI agents build iOS and Android apps.**
+**Keep your computer cool while AI agents build.**
 
 ![Three agents start a build at the same moment: two run, the third waits for a free slot](docs/demo.gif)
 
 *Real builds on a 24 GB MacBook: chill runs two at once and the iOS build waits 6 seconds for its turn.*
 
-Run three coding agents at once and they all start `xcodebuild` and `./gradlew`
-at the same moment. The fans spin up, every build crawls, UI tests time out, and
-two agents fight over the same simulator.
+Run three coding agents at once and they all start a build or a test suite at
+the same moment: `xcodebuild`, `./gradlew`, `cargo test`, `npm run build`,
+`docker build`. The fans spin up, every build crawls, tests time out, and two
+agents fight over the same simulator.
 
 chill puts those builds in line. Heavy builds wait for their turn, as many run
 at once as your memory and temperature allow, and each simulator or emulator
@@ -22,8 +23,18 @@ start a little later when the computer is busy.
   agents, such as T3 Code.
 - **Nothing changes in your commands.** chill only decides *when* a build
   starts. It never rewrites, blocks or approves anything.
-- **iOS and Android.** `xcodebuild`, Gradle, `swift build`, `flutter`,
-  `fastlane`, `react-native`, `expo`.
+- **Builds and tests of every common stack.**
+  - iOS and Android: `xcodebuild`, Gradle, `swift build`/`test`, `flutter`,
+    `fastlane`, `react-native`, `expo`, plus one build per simulator or emulator.
+  - Rust `cargo build`/`test`/`check`/`clippy`, Go `go build`/`test`, Docker
+    `docker build` and `compose build`.
+  - Web: `next`, `vite`, `nuxt`, `astro` and `ng build`, webpack, Turborepo,
+    Nx, and the `build` and `test` scripts of `npm`, `pnpm`, `yarn` and `bun`.
+  - Tests: Jest, Vitest, Playwright, `bun test`, pytest, tox.
+  - Maven, `dotnet build`/`test`, Bazel, `cmake --build`.
+
+  Watch modes and servers never wait: `--watch`, `next dev`, `npm start`,
+  `cargo run`, `docker compose up` run right away.
 - **Counts what really runs.** chill reads the process list, so builds you
   start by hand count too, and a build that is stopped or crashes never leaves
   a stuck turn behind.
@@ -137,7 +148,7 @@ free memory.
 | Command | What it does |
 |---|---|
 | `chill status` | What runs, what waits, and how many builds fit. `--json` for scripts |
-| `chill run -- CMD` | Make any command (a test script, say) wait for its turn. `--label` names it, `--device` reserves a device |
+| `chill run -- CMD` | Make any other command (a `make` target, say) wait for its turn. `--label` names it, `--device` reserves a device |
 | `chill tidy` | Shut down simulators and emulators that no build uses. `--dry-run` only lists them |
 | `chill version` | The installed version |
 

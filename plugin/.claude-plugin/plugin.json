@@ -1,7 +1,7 @@
 {
   "name": "chill",
   "version": "0.3.0",
-  "description": "Keeps your computer cool while AI agents build iOS and Android apps: heavy builds (xcodebuild, Gradle, flutter, fastlane...) wait for their turn, and each simulator or emulator serves one build at a time.",
+  "description": "Keeps your computer cool while AI agents build: heavy builds and tests (xcodebuild, Gradle, cargo, go test, docker build, npm run build, jest, pytest...) wait for their turn, and each simulator or emulator serves one build at a time.",
   "author": {
     "name": "yerass11",
     "url": "https://github.com/yerass11"
@@ -17,7 +17,11 @@
     "simulator",
     "emulator",
     "build-queue",
-    "agents"
+    "agents",
+    "rust",
+    "docker",
+    "build",
+    "tests"
   ],
   "icon": "./assets/icon.png",
   "network": {

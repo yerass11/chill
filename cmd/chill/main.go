@@ -16,10 +16,11 @@ import (
 // version is set at release time with -ldflags "-X main.version=...".
 var version = "dev"
 
-const usageText = `chill keeps your computer cool while AI agents build iOS and Android apps.
+const usageText = `chill keeps your computer cool while AI agents build.
 
-Heavy builds (xcodebuild, Gradle, swift build, flutter, fastlane, ...) wait for
-their turn, and each simulator or emulator serves one build at a time.
+Heavy builds and test runs (xcodebuild, Gradle, cargo, go test, docker build,
+npm run build, jest, pytest, ...) wait for their turn, and each simulator or
+emulator serves one build at a time.
 
 Usage:
   chill status [--json]        what runs, what waits, and how many builds fit

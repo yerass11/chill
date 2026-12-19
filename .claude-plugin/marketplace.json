@@ -1,6 +1,6 @@
 {
   "name": "chill",
-  "description": "chill keeps your computer cool while AI agents build iOS and Android apps.",
+  "description": "chill keeps your computer cool while AI agents build.",
   "owner": {
     "name": "yerass11",
     "url": "https://github.com/yerass11"
@@ -9,7 +9,7 @@
     {
       "name": "chill",
       "source": "./plugin",
-      "description": "Heavy iOS and Android builds wait for their turn, so several agents don't overheat your computer."
+      "description": "Heavy builds and test runs wait for their turn, so several agents don't overheat your computer."
     }
   ]
 }

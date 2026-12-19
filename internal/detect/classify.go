@@ -1,4 +1,4 @@
-// Package detect recognizes heavy mobile builds: in a shell command an agent is
+// Package detect recognizes heavy builds and test runs: in a shell command an agent is
 // about to run, and in the list of processes running on the machine.
 package detect
 

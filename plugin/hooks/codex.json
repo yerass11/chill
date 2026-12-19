@@ -1,5 +1,5 @@
 {
-  "description": "chill for Codex: heavy iOS and Android builds wait for their turn. (Codex runs PostToolUse after failed commands too.)",
+  "description": "chill for Codex: heavy builds and test runs wait for their turn. (Codex runs PostToolUse after failed commands too.)",
   "hooks": {
     "SessionStart": [
       {

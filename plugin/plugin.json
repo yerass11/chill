@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "chill",
   "version": "0.3.0",
-  "description": "Keeps your computer cool while AI agents build iOS and Android apps: heavy builds (xcodebuild, Gradle, flutter, fastlane...) wait for their turn, and each simulator or emulator serves one build at a time.",
+  "description": "Keeps your computer cool while AI agents build: heavy builds and tests (xcodebuild, Gradle, cargo, go test, docker build, npm run build, jest, pytest...) wait for their turn, and each simulator or emulator serves one build at a time.",
   "author": {
     "name": "yerass11",
     "url": "https://github.com/yerass11"
@@ -10,14 +10,14 @@
   "homepage": "https://github.com/yerass11/chill",
   "repository": "https://github.com/yerass11/chill",
   "license": "MIT",
-  "keywords": ["ios", "android", "xcodebuild", "gradle", "simulator", "emulator", "build-queue", "agents"],
+  "keywords": ["ios", "android", "xcodebuild", "gradle", "simulator", "emulator", "build-queue", "agents", "rust", "docker", "build", "tests"],
   "extensions": {
     "com.openai": {
       "hooks": "./hooks/codex.json",
       "interface": {
         "displayName": "chill",
         "shortDescription": "A build queue so parallel agents don't overheat your computer",
-        "longDescription": "When several agents build iOS and Android apps at once, the computer overheats, builds crawl and UI tests time out. chill makes heavy builds (xcodebuild, Gradle, swift build, flutter, fastlane, react-native, expo) wait for their turn, sets how many run at once from memory and heat, and gives each simulator or emulator to one build at a time. Commands run unchanged.",
+        "longDescription": "When several agents build and test at once, the computer overheats, builds crawl and tests time out. chill makes heavy builds and test runs (xcodebuild, Gradle, flutter, cargo, go, docker build, web bundlers, npm/pnpm/yarn/bun build and test scripts, Jest, Vitest, Playwright, pytest, Maven, dotnet, Bazel) wait for their turn, sets how many run at once from memory and heat, and gives each simulator or emulator to one build at a time. Commands run unchanged.",
         "developerName": "yerass11",
         "category": "Developer Tools",
         "websiteURL": "https://github.com/yerass11/chill",

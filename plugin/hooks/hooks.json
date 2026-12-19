@@ -1,5 +1,5 @@
 {
-  "description": "chill: heavy iOS and Android builds wait for their turn, so the computer stays cool.",
+  "description": "chill: heavy builds and test runs wait for their turn, so the computer stays cool.",
   "hooks": {
     "SessionStart": [
       {
