@@ -87,7 +87,7 @@ func buildOf(p Proc, info InfoFunc) (Build, bool) {
 	}
 	isSwift := filepath.Base(first) == "swift-build" || filepath.Base(first) == "swift-test"
 	if !isXcodebuild && !isGradle && !isSwift {
-		return Build{}, false
+		return otherBuild(p, filepath.Base(first), info)
 	}
 	argv, env := info(p.PID)
 	if len(argv) == 0 {
@@ -194,4 +194,87 @@ func isShell(args string) bool {
 		return true
 	}
 	return false
+}
+
+const mavenLauncher = "org.codehaus.plexus.classworlds.launcher.Launcher"
+
+// otherBuild recognizes builds and test runs outside mobile, started by hand
+// or by an agent, with the same rules as a command an agent is about to run.
+func otherBuild(p Proc, head string, info InfoFunc) (Build, bool) {
+	candidate := knownHeads[head] || interpreter(head) ||
+		head == "java" && strings.Contains(p.Args, mavenLauncher)
+	if !candidate {
+		return Build{}, false
+	}
+	argv, env := info(p.PID)
+	if len(argv) == 0 {
+		argv = strings.Fields(p.Args)
+	}
+	kind, words, _ := classifySegment(commandWords(argv))
+	if kind == "" {
+		return Build{}, false
+	}
+	return Build{PID: p.PID, Kind: kind, Label: label(words), Devices: devicesFor(kind, words, env)}, true
+}
+
+var knownHeads = map[string]bool{
+	"cargo": true, "go": true, "docker": true, "docker-compose": true, "mvn": true,
+	"dotnet": true, "bazel": true, "bazelisk": true, "cmake": true, "pytest": true,
+	"tox": true, "bun": true, "pnpm": true, "yarn": true, "npm": true,
+}
+
+func interpreter(head string) bool {
+	return head == "node" || head == "bun" || strings.HasPrefix(head, "python")
+}
+
+// commandWords turns a process's argv into the words a person would type:
+// "node …/node_modules/jest/bin/jest.js -i" is "jest -i", "python …/bin/tox"
+// is "tox", and Maven's java launcher is "mvn".
+func commandWords(argv []string) []string {
+	if len(argv) == 0 {
+		return argv
+	}
+	head := filepath.Base(argv[0])
+	if head == "java" {
+		for i, a := range argv {
+			if a == mavenLauncher {
+				return append([]string{"mvn"}, argv[i+1:]...)
+			}
+		}
+		return argv
+	}
+	if !interpreter(head) {
+		return argv
+	}
+	i := 1
+	for i < len(argv) && strings.HasPrefix(argv[i], "-") {
+		if argv[i] == "-m" { // python -m pytest: the rules read -m themselves
+			return argv
+		}
+		i++
+	}
+	if i >= len(argv) {
+		return argv
+	}
+	return append([]string{scriptName(argv[i])}, argv[i+1:]...)
+}
+
+// scriptName names the tool a script file belongs to: its package under
+// node_modules, or the file's own name.
+func scriptName(path string) string {
+	path = filepath.Clean(path)
+	if i := strings.LastIndex(path, "/node_modules/"); i >= 0 {
+		parts := strings.Split(path[i+len("/node_modules/"):], "/")
+		switch {
+		case parts[0] == "@playwright":
+			return "playwright"
+		case parts[0] != ".bin" && !strings.HasPrefix(parts[0], "@"):
+			return parts[0]
+		}
+	}
+	name := filepath.Base(path)
+	if j := strings.IndexByte(name, '.'); j > 0 {
+		name = name[:j]
+	}
+	return name
 }

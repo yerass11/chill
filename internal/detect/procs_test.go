@@ -76,3 +76,54 @@ func TestAgentOfSkipsShells(t *testing.T) {
 		t.Errorf("AgentOf(701) = %d, want 100", got)
 	}
 }
+
+const psOtherStacks = `
+  100     1 /Applications/Claude.app/Contents/MacOS/claude
+  700   100 /bin/zsh -c cargo build
+  701   700 /Users/u/.cargo/bin/cargo build
+  702   701 /Users/u/.rustup/toolchains/stable/bin/rustc --crate-name app
+  710   100 node /p/node_modules/.bin/../jest/bin/jest.js
+  720   100 node /opt/homebrew/bin/npm run build
+  721   720 sh -c next build
+  722   721 node /p/node_modules/next/dist/bin/next build
+  730   100 /usr/bin/python3 -m pytest
+  740   100 /usr/bin/java -classpath /m/boot/plexus-classworlds.jar -Dclassworlds.conf=/m/bin/m2.conf org.codehaus.plexus.classworlds.launcher.Launcher test
+  750   100 docker build .
+  760   100 node /p/node_modules/jest/bin/jest.js --watch
+  770   100 node /p/node_modules/next/dist/bin/next dev
+  780   100 /p/.venv/bin/python /p/.venv/bin/pytest -x
+  790   100 node /p/node_modules/.bin/vitest watch
+  800   100 node /opt/homebrew/bin/claude
+`
+
+func TestRunningBuildsSeesOtherStacks(t *testing.T) {
+	builds := RunningBuilds(ParsePS(psOtherStacks), func(int) ([]string, map[string]string) { return nil, nil })
+	var got []string
+	for _, b := range builds {
+		got = append(got, b.Kind)
+	}
+	want := []string{"rust", "js-test", "script", "python", "jvm", "docker", "python"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("kinds = %q, want %q", got, want)
+	}
+	if len(builds) > 2 && builds[2].PID != 720 {
+		t.Errorf("npm run build counted at pid %d, want 720 (next build is nested)", builds[2].PID)
+	}
+}
+
+func TestCommandWords(t *testing.T) {
+	cases := map[string]string{
+		"node /p/node_modules/.bin/jest -i":                                                    "jest -i",
+		"node /p/node_modules/@playwright/test/cli.js test":                                    "playwright test",
+		"/usr/local/bin/node --max-old-space-size=4096 /p/node_modules/vite/bin/vite.js build": "vite build",
+		"/p/.venv/bin/python3.12 /p/.venv/bin/tox -e py":                                       "tox -e py",
+		"/usr/bin/java -cp x org.codehaus.plexus.classworlds.launcher.Launcher -q test":        "mvn -q test",
+		"/usr/bin/java -jar app.jar":                                                           "/usr/bin/java -jar app.jar",
+		"cargo build":                                                                          "cargo build",
+	}
+	for in, want := range cases {
+		if got := strings.Join(commandWords(strings.Fields(in)), " "); got != want {
+			t.Errorf("commandWords(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
