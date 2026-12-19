@@ -211,10 +211,20 @@ func otherBuild(p Proc, head string, info InfoFunc) (Build, bool) {
 		argv = strings.Fields(p.Args)
 	}
 	kind, words, _ := classifySegment(commandWords(argv))
-	if kind == "" {
+	if kind == "" || !countedByHand[kind] {
 		return Build{}, false
 	}
 	return Build{PID: p.PID, Kind: kind, Label: label(words), Devices: devicesFor(kind, words, env)}, true
+}
+
+// countedByHand lists the kinds a process started by hand counts as. Package
+// scripts and JS test runners are left out: in a terminal they often watch
+// forever (npm test, vitest), and the real build under a script (next build,
+// vite build) counts on its own. Mobile wrappers such as expo run keep a dev
+// server going; their xcodebuild and Gradle children count instead.
+var countedByHand = map[string]bool{
+	"rust": true, "go": true, "docker": true, "web": true, "python": true,
+	"jvm": true, "dotnet": true, "bazel": true, "cmake": true,
 }
 
 var knownHeads = map[string]bool{

@@ -135,15 +135,14 @@ func stripPrefixes(words []string, env map[string]string) (rest []string, script
 			}
 		case "pnpm", "yarn", "npm", "bun":
 			pm := filepath.Base(w)
-			words = skipFlags(words[1:])
-			if len(words) == 0 {
+			if words = pmFlags(words[1:]); len(words) == 0 {
 				return words, false
 			}
 			switch words[0] {
 			case "exec", "dlx", "x":
 				words = skipFlags(words[1:])
 			case "run", "run-script":
-				return skipFlags(words[1:]), true
+				return pmFlags(words[1:]), true
 			case "test":
 				if pm == "bun" {
 					// bun's own test runner, not a script.
@@ -158,6 +157,16 @@ func stripPrefixes(words []string, env map[string]string) (rest []string, script
 		}
 	}
 	return words, false
+}
+
+// pmFlags skips a package manager's own flags. A watch flag there (bun --watch
+// test) makes the whole command long-running, so nothing is left to classify.
+func pmFlags(words []string) []string {
+	rest := skipFlags(words)
+	if longRunning(words[:len(words)-len(rest)]) {
+		return nil
+	}
+	return rest
 }
 
 func skipFlags(words []string) []string {

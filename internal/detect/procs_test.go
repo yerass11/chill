@@ -102,12 +102,12 @@ func TestRunningBuildsSeesOtherStacks(t *testing.T) {
 	for _, b := range builds {
 		got = append(got, b.Kind)
 	}
-	want := []string{"rust", "js-test", "script", "python", "jvm", "docker", "python"}
+	want := []string{"rust", "web", "python", "jvm", "docker", "python"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("kinds = %q, want %q", got, want)
 	}
-	if len(builds) > 2 && builds[2].PID != 720 {
-		t.Errorf("npm run build counted at pid %d, want 720 (next build is nested)", builds[2].PID)
+	if len(builds) > 1 && builds[1].PID != 722 {
+		t.Errorf("npm run build counted at pid %d, want its next build child 722", builds[1].PID)
 	}
 }
 
@@ -125,5 +125,29 @@ func TestCommandWords(t *testing.T) {
 		if got := strings.Join(commandWords(strings.Fields(in)), " "); got != want {
 			t.Errorf("commandWords(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// Watchers and servers people leave running in a terminal never hold a place:
+// package scripts and JS test runners may be in watch mode, expo run keeps
+// Metro running after its build, and Maven server goals never end.
+const psLongRunning = `
+  100     1 /bin/zsh
+  600   100 node /opt/homebrew/bin/npm test
+  601   600 sh -c jest --watch
+  602   601 node /p/node_modules/.bin/jest --watch
+  610   100 node /opt/homebrew/bin/npm test
+  611   610 sh -c vitest
+  612   611 node /p/node_modules/.bin/vitest
+  620   100 node /p/node_modules/.bin/vitest
+  630   100 node /p/node_modules/.bin/webpack -w
+  640   100 /usr/bin/java -cp x org.codehaus.plexus.classworlds.launcher.Launcher spring-boot:run
+  650   100 node /opt/homebrew/lib/node_modules/npm/bin/npx-cli.js expo run:ios
+`
+
+func TestRunningBuildsSkipsWatchersAndServers(t *testing.T) {
+	builds := RunningBuilds(ParsePS(psLongRunning), func(int) ([]string, map[string]string) { return nil, nil })
+	if len(builds) != 0 {
+		t.Errorf("builds = %+v, want none", builds)
 	}
 }

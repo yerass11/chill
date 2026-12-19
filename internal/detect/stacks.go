@@ -41,7 +41,7 @@ func otherKind(head string, args []string) string {
 			return "docker"
 		}
 	case "next", "vite", "astro", "ng":
-		if sub == "build" {
+		if sub == "build" && !hasAny(args, []string{"-w"}) {
 			return "web"
 		}
 	case "nuxt", "nuxi":
@@ -49,7 +49,7 @@ func otherKind(head string, args []string) string {
 			return "web"
 		}
 	case "webpack", "webpack-cli":
-		if !in(sub, "serve", "watch", "help", "info", "configtest", "init", "version") && !hasAny(args, quickFlags) {
+		if !in(sub, "serve", "watch", "help", "info", "configtest", "init", "version") && !hasAny(args, append([]string{"-w"}, quickFlags...)) {
 			return "web"
 		}
 	case "turbo":
@@ -60,7 +60,7 @@ func otherKind(head string, args []string) string {
 			return "web"
 		}
 	case "nx":
-		if in(sub, "run-many", "affected") || heavyTask(sub) {
+		if in(sub, "run-many", "affected") && heavyTargets(args) || heavyTask(sub) {
 			return "web"
 		}
 		if sub == "run" {
@@ -74,7 +74,7 @@ func otherKind(head string, args []string) string {
 			return "js-test"
 		}
 	case "vitest":
-		if !in(sub, "watch", "dev", "init", "list") && !hasAny(args, quickFlags) {
+		if !in(sub, "watch", "dev", "init", "list") && !hasAny(args, append([]string{"-w"}, quickFlags...)) {
 			return "js-test"
 		}
 	case "playwright":
@@ -94,8 +94,7 @@ func otherKind(head string, args []string) string {
 			return "python"
 		}
 	case "mvn", "mvnw":
-		// -V is "show the version and build", unlike -v.
-		if sub != "" && !hasAny(args, []string{"-v", "--version", "-h", "--help"}) {
+		if mavenBuild(args) {
 			return "jvm"
 		}
 	case "dotnet":
@@ -203,4 +202,51 @@ func withoutAssignments(words []string) []string {
 		words = words[1:]
 	}
 	return words
+}
+
+// heavyTargets reads nx's -t/--target/--targets values: heavy when one is a
+// build or test and none serves or watches (nx run-many -t serve never ends).
+func heavyTargets(args []string) bool {
+	var targets []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if v, ok := strings.CutPrefix(a, "--targets="); ok {
+			targets = append(targets, strings.Split(v, ",")...)
+		} else if v, ok := strings.CutPrefix(a, "--target="); ok {
+			targets = append(targets, strings.Split(v, ",")...)
+		} else if a == "-t" || a == "--target" || a == "--targets" {
+			for i+1 < len(args) && !strings.HasPrefix(args[i+1], "-") {
+				i++
+				targets = append(targets, strings.Split(args[i], ",")...)
+			}
+		}
+	}
+	heavy := false
+	for _, t := range targets {
+		if strings.Contains(t, "serve") || strings.Contains(t, "dev") || strings.Contains(t, "watch") || t == "start" {
+			return false
+		}
+		heavy = heavy || heavyTask(t)
+	}
+	return heavy
+}
+
+var mavenPhases = []string{"clean", "validate", "compile", "test-compile", "test", "package", "verify", "install", "deploy"}
+
+// mavenBuild reports a Maven run with a lifecycle phase and no goal that keeps
+// a server running (spring-boot:run, quarkus:dev, jetty:run, exec:java).
+func mavenBuild(args []string) bool {
+	// -V is "show the version and build", unlike -v.
+	if hasAny(args, []string{"-v", "--version", "-h", "--help"}) {
+		return false
+	}
+	phase := false
+	for _, a := range args {
+		if strings.HasPrefix(a, "exec:") || strings.HasSuffix(a, ":run") || strings.HasSuffix(a, ":dev") ||
+			strings.HasSuffix(a, ":start") || strings.HasSuffix(a, ":debug") {
+			return false
+		}
+		phase = phase || in(a, mavenPhases...)
+	}
+	return phase
 }
