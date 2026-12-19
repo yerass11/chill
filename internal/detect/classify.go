@@ -41,12 +41,18 @@ func Classify(command string) (Job, bool) {
 // in front of it.
 func classifySegment(seg []string) (string, []string, map[string]string) {
 	env := map[string]string{}
-	words := stripPrefixes(seg, env)
+	words, script := stripPrefixes(seg, env)
 	if len(words) == 0 {
 		return "", nil, nil
 	}
+	if script && heavyScript(words) {
+		return "script", withoutAssignments(seg), env
+	}
 	head := filepath.Base(words[0])
 	args := words[1:]
+	if kind := otherKind(head, args); kind != "" {
+		return kind, words, env
+	}
 	switch head {
 	case "xcodebuild":
 		if hasAny(args, xcodebuildQuickFlags) {
@@ -101,7 +107,9 @@ var fastlaneQuick = map[string]bool{
 
 // stripPrefixes drops what runs in front of the real command: variable
 // assignments (kept in env) and wrappers such as time, nice, env, npx or xcrun.
-func stripPrefixes(words []string, env map[string]string) []string {
+// script reports that the first word left is a package.json script name, as in
+// "npm run build" or "yarn test".
+func stripPrefixes(words []string, env map[string]string) (rest []string, script bool) {
 	for len(words) > 0 {
 		w := words[0]
 		if name, value, ok := assignment(w); ok {
@@ -120,16 +128,36 @@ func stripPrefixes(words []string, env map[string]string) []string {
 			words = skipFlags(words)
 		case "arch":
 			words = skipFlags(words[1:])
-		case "bundle", "pnpm", "yarn", "npm":
+		case "bundle", "uv", "poetry":
 			words = words[1:]
-			if len(words) > 0 && (words[0] == "exec" || words[0] == "run" || words[0] == "dlx") {
-				words = words[1:]
+			if len(words) > 0 && (words[0] == "exec" || words[0] == "run") {
+				words = skipFlags(words[1:])
+			}
+		case "pnpm", "yarn", "npm", "bun":
+			pm := filepath.Base(w)
+			words = skipFlags(words[1:])
+			if len(words) == 0 {
+				return words, false
+			}
+			switch words[0] {
+			case "exec", "dlx", "x":
+				words = skipFlags(words[1:])
+			case "run", "run-script":
+				return skipFlags(words[1:]), true
+			case "test":
+				if pm == "bun" {
+					// bun's own test runner, not a script.
+					return append([]string{"bun"}, words...), false
+				}
+				return words, true
+			default:
+				return words, true
 			}
 		default:
-			return words
+			return words, false
 		}
 	}
-	return words
+	return words, false
 }
 
 func skipFlags(words []string) []string {
