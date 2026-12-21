@@ -1,5 +1,5 @@
 {
   "name": "chill",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Heavy builds and test runs (xcodebuild, Gradle, cargo, go test, docker build, npm run build, jest, pytest...) wait for their turn, so several agents don't overheat your computer."
 }
