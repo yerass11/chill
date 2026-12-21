@@ -38,8 +38,8 @@ func (st Store) Load() (State, error) {
 	return s, nil
 }
 
-// Update locks the state, lets fn change it and writes it back.
-func (st Store) Update(fn func(*State) error) error {
+// Locked runs fn while no other chill process holds the lock.
+func (st Store) Locked(fn func() error) error {
 	if err := os.MkdirAll(st.Dir, 0o700); err != nil {
 		return err
 	}
@@ -52,7 +52,15 @@ func (st Store) Update(fn func(*State) error) error {
 		return err
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	return fn()
+}
 
+// Update locks the state, lets fn change it and writes it back.
+func (st Store) Update(fn func(*State) error) error {
+	return st.Locked(func() error { return st.update(fn) })
+}
+
+func (st Store) update(fn func(*State) error) error {
 	s, err := st.Load()
 	if err != nil {
 		return err
@@ -151,9 +159,13 @@ func (w Waiter) Wait(ctx context.Context, e Entry) (Result, error) {
 		}
 		v, m := w.Look()
 		limit, reason := Limit(m, w.Override)
+		if w.Override == 0 {
+			v.Available = m.Available
+		}
 		st := Status{ID: res.ID, Limit: limit, Reason: reason, Running: v.Builds}
 		err := w.Store.Update(func(s *State) error {
 			Prune(s, now(), v)
+			Learn(s, v.Builds)
 			if Position(s, res.ID) == 0 {
 				// Pruned by mistake (say, the PID looked dead): wait again.
 				e.ID = res.ID
@@ -161,11 +173,15 @@ func (w Waiter) Wait(ctx context.Context, e Entry) (Result, error) {
 			}
 			if CanStart(s, res.ID, limit, v) {
 				Grant(s, res.ID, now(), v)
+				Touch(s, e.Devices, now())
 				res.Granted = true
 				return nil
 			}
 			st.Position = Position(s, res.ID)
 			st.Active = Active(s, v)
+			if st.Active < limit && !conflicts(e.Devices, busyDevices(s, v)) {
+				st.Reason = MemoryFull
+			}
 			return nil
 		})
 		if err != nil {

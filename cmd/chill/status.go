@@ -90,6 +90,9 @@ func cmdStatus(args []string) int {
 	section("Running", out.Running, false)
 	section("Starting", out.Starting, false)
 	section("Waiting", out.Waiting, true)
+	if len(s.Waiting) > 0 && maxOverride() == 0 && m.Available > 0 && queue.Active(&s, v) > 0 && queue.Active(&s, v) < limit {
+		fmt.Printf("\nThe next one needs about %s, and %s of memory is free. See: chill\n", size(queue.Need(&s, s.Waiting[0].Label)), size(m.Available))
+	}
 	if len(out.Running)+len(out.Starting)+len(out.Waiting) == 0 {
 		fmt.Println("\nNo builds running or waiting.")
 	}

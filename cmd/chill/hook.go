@@ -92,6 +92,7 @@ func cmdHook(stdin io.Reader) int {
 	if !ok || strings.Contains(command, "chill run") {
 		return 0
 	}
+	touch(command)
 	job, heavy := detect.Classify(command)
 	if !heavy {
 		return 0
@@ -108,9 +109,17 @@ func cmdHook(stdin io.Reader) int {
 	defer cancel()
 
 	l := &looker{}
+	if autoTidy() && job.Kind != "android" {
+		// A Gradle build would use the daemon itself.
+		if s, err := store().Load(); err == nil {
+			if v, m := l.look(); m.Available > 0 && m.Available < queue.Need(&s, job.Label) {
+				l.tidyGradle(&s, v)
+			}
+		}
+	}
 	w := queue.Waiter{Store: store(), Look: l.look, Override: maxOverride()}
 	res, err := w.Wait(ctx, queue.Entry{PID: pid, Owner: owner, Label: job.Label, Devices: l.canon(job.Devices)})
-	if err == nil && res.Waited >= time.Second {
+	if err == nil {
 		remember(job.Label, res.Waited, "agent")
 	}
 	return 0
@@ -161,8 +170,13 @@ func cmdHookDone(stdin io.Reader) int {
 	return 0
 }
 
-// remember adds a wait to ~/.chill/history.jsonl, which chill status shows.
+// remember counts a build in chill stats and adds its wait, if it had to wait,
+// to ~/.chill/history.jsonl, which chill status shows.
 func remember(label string, waited time.Duration, via string) {
+	addStats(func(t *totals) { t.wait(waited) })
+	if waited < time.Second {
+		return
+	}
 	path := filepath.Join(home(), "history.jsonl")
 	line, _ := json.Marshal(historyEntry{At: time.Now(), Label: label, WaitedSeconds: int(waited.Seconds()), Via: via})
 	_ = os.MkdirAll(home(), 0o700)

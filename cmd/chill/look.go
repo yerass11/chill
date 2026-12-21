@@ -4,11 +4,15 @@ import (
 	"encoding/json"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yerass11/chill/internal/detect"
+	"github.com/yerass11/chill/internal/memory"
 	"github.com/yerass11/chill/internal/queue"
 	"github.com/yerass11/chill/internal/system"
 )
@@ -18,6 +22,7 @@ import (
 type looker struct {
 	sims   []simulator
 	loaded bool
+	procs  []detect.Proc // from the last look
 }
 
 type simulator struct {
@@ -32,13 +37,68 @@ func (l *looker) look() (queue.View, queue.Machine) {
 		b, _ := os.ReadFile(path)
 		procs = detect.ParsePS(string(b))
 	}
+	l.procs = procs
 	tree := detect.NewTree(procs)
 	builds := detect.RunningBuilds(procs, system.Info)
+	gradles := 0
 	for i := range builds {
 		builds[i].Devices = l.canon(builds[i].Devices)
+		builds[i].Bytes = memory.TreeSize(procs, builds[i].PID, system.Memory)
+		if builds[i].Kind == "android" {
+			gradles++
+		}
+	}
+	if gradles > 0 {
+		// Gradle builds inside its daemon, which isn't the command's child.
+		var working uint64
+		for _, h := range l.holders() {
+			if h.Kind == memory.Gradle && !h.Idle {
+				working += h.Bytes
+			}
+		}
+		for i := range builds {
+			if builds[i].Kind == "android" {
+				builds[i].Bytes += working / uint64(gradles)
+			}
+		}
 	}
 	alive := func(pid int) bool { return system.Alive(pid) && !zombies[pid] }
 	return queue.View{Builds: builds, Alive: alive, DescendsFrom: tree.DescendsFrom}, system.ReadMachine()
+}
+
+// holders lists the simulators, emulators and Gradle daemons seen in the last
+// look, with the memory they hold.
+func (l *looker) holders() []memory.Holder {
+	return memory.Find(l.procs, memory.Sources{
+		Size: system.Memory,
+		Gradle: func(pid int, args string) (bool, time.Time) {
+			_, env := system.Info(pid)
+			return memory.GradleState(pid, args, env["GRADLE_USER_HOME"])
+		},
+		Emulator: emulatorSerial,
+	})
+}
+
+// emulatorSerial reads the note every running Android emulator leaves about
+// itself.
+func emulatorSerial(pid int) string {
+	dirs := []string{filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "avd", "running")}
+	if h, err := os.UserHomeDir(); err == nil {
+		dirs = append(dirs, filepath.Join(h, "Library", "Caches", "TemporaryItems", "avd", "running"),
+			filepath.Join(h, ".android", "avd", "running"))
+	}
+	for _, dir := range dirs {
+		b, err := os.ReadFile(filepath.Join(dir, "pid_"+strconv.Itoa(pid)+".ini"))
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if port, ok := strings.CutPrefix(line, "port.serial="); ok {
+				return "emulator-" + strings.TrimSpace(port)
+			}
+		}
+	}
+	return ""
 }
 
 // canon turns simulator names into UDIDs, so one device has one spelling.

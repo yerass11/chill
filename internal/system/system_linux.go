@@ -30,6 +30,25 @@ func ReadMachine() Machine {
 	m := Machine{FreePercent: -1, Heat: -1}
 	if b, err := os.ReadFile("/proc/meminfo"); err == nil {
 		m.MemoryBytes, m.FreePercent = parseMeminfo(string(b))
+		m.Available, m.Swap = parseMeminfoMemory(string(b))
 	}
 	return m
+}
+
+// Memory is a process's resident memory in bytes, plus what it has in swap; 0
+// when it can't be read.
+func Memory(pid int) uint64 {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		return 0
+	}
+	var kb uint64
+	for _, line := range strings.Split(string(b), "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 2 && (f[0] == "VmRSS:" || f[0] == "VmSwap:") {
+			n, _ := strconv.ParseUint(f[1], 10, 64)
+			kb += n
+		}
+	}
+	return kb * 1024
 }

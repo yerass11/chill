@@ -84,6 +84,8 @@ func cmdRun(args []string) int {
 	}
 	if res.Waited >= time.Second {
 		fmt.Fprintf(os.Stderr, "[chill] your turn after %s\n", round(res.Waited))
+	}
+	if err == nil {
 		remember(opts.label, res.Waited, "run")
 	}
 	code := runChild(argv, strconv.Itoa(res.ID))

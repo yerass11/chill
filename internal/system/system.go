@@ -63,6 +63,52 @@ type Machine struct {
 	MemoryBytes uint64 // installed memory
 	FreePercent int    // memory still free or easy to free, 0-100; -1 if unknown
 	Heat        int    // 0 normal, 1 warm, 2 hot, 3 or more very hot; -1 if unknown
+	Available   uint64 // bytes a new build can take without pushing others into swap; 0 if unknown
+	Swap        uint64 // bytes in swap
+}
+
+// parseVMStat reads macOS's vm_stat: the bytes that are free, disposable or
+// only cache files. kern.memorystatus_level also counts memory in active use,
+// so it can say "half free" on a Mac that swaps.
+func parseVMStat(s string) uint64 {
+	var page, pages uint64
+	if _, rest, ok := strings.Cut(s, "page size of "); ok {
+		page, _ = strconv.ParseUint(strings.Fields(rest)[0], 10, 64)
+	}
+	for _, line := range strings.Split(s, "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		switch k {
+		case "Pages free", "Pages purgeable", "File-backed pages":
+			n, _ := strconv.ParseUint(strings.TrimSuffix(strings.TrimSpace(v), "."), 10, 64)
+			pages += n
+		}
+	}
+	return page * pages
+}
+
+// parseSwapUsage reads macOS's vm.swapusage: total, available, used.
+func parseSwapUsage(raw []byte) uint64 {
+	if len(raw) < 24 {
+		return 0
+	}
+	return binary.LittleEndian.Uint64(raw[16:])
+}
+
+// parseMeminfoMemory reads Linux's /proc/meminfo: bytes available and in swap.
+func parseMeminfoMemory(s string) (avail, swap uint64) {
+	kb := map[string]uint64{}
+	for _, line := range strings.Split(s, "\n") {
+		if f := strings.Fields(line); len(f) >= 2 {
+			kb[strings.TrimSuffix(f[0], ":")], _ = strconv.ParseUint(f[1], 10, 64)
+		}
+	}
+	if kb["SwapTotal"] > kb["SwapFree"] {
+		swap = (kb["SwapTotal"] - kb["SwapFree"]) * 1024
+	}
+	return kb["MemAvailable"] * 1024, swap
 }
 
 // parseProcArgs2 reads the kern.procargs2 buffer of macOS: argc, the executable

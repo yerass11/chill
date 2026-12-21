@@ -18,6 +18,7 @@ type Build struct {
 	Kind    string
 	Label   string
 	Devices []string
+	Bytes   uint64 // memory it takes now, when known
 }
 
 // InfoFunc returns a process's exact argv and environment, or nil when they

@@ -2,7 +2,7 @@
 
 # chill
 
-**Keep your computer cool while AI agents build.**
+**Keep your computer cool while AI agents build, and get your memory back after.**
 
 ![Three agents start a build at the same moment: two run, the third waits for a free slot](docs/demo.gif)
 
@@ -17,6 +17,27 @@ chill puts those builds in line. Heavy builds wait for their turn, as many run
 at once as your memory and temperature allow, and each simulator or emulator
 serves one build at a time. Your agents' commands run unchanged: they just
 start a little later when the computer is busy.
+
+And when the builds are done, their tools stay: simulators, emulators and Gradle
+daemons nobody uses. chill shows what they hold and gives it back:
+
+```
+$ chill
+chill 0.5.0 · 24 GB of memory · 7.0 GB free · 12.6 GB in swap
+
+Left running by your tools:
+  Gradle daemon  8.11.1                   6.0 GB  idle for 5m
+  iOS simulator  iPhone 17 Pro Max        2.6 GB  no build uses it
+  iOS simulator  iPad Pro 13-inch (M5)    2.4 GB  no build uses it
+
+Everything else:
+  AI agents, 11 sessions    1.7 GB  with their MCP servers
+  ...
+
+chill tidy gives back up to 11.1 GB.
+```
+
+*A real 24 GB MacBook with no build running.*
 
 - **Zero setup.** Add the plugin to Claude Code, Codex, GitHub Copilot CLI,
   Antigravity or Gemini CLI. That's it. It also works in apps that run these
@@ -128,9 +149,33 @@ About one per 12 GB of memory, from 1 to 4:
 | 36–47 GB | 3 |
 | 48 GB or more | 4 |
 
+That is the most that may run. A second build also has to fit in the memory that
+is really free: otherwise it would go to swap and slow down both. chill starts
+from [measured sizes](https://github.com/yerass11/build-memory) of typical
+builds and remembers how much yours take. One build may always run.
+
 When macOS reports the computer is getting hot, chill lets one fewer build
 run, and only one when it's hot or memory is low. Set your own number with
-`CHILL_MAX`.
+`CHILL_MAX`; chill then follows it whatever the memory.
+
+## Getting memory back
+
+`chill` lists what holds memory, and `chill tidy` shuts down what nothing uses:
+
+- **Simulators and emulators**, unless a build uses them or an agent worked with
+  them (`simctl`, `adb`, `idb`, `maestro`) in the last 15 minutes. `--all`
+  includes the latter. chill can't see what you use by hand, so look at
+  `chill tidy --dry-run` first.
+- **Gradle daemons** and their Kotlin compilers, when every daemon's own log
+  says it is idle. The next Gradle build starts a new one, which takes a little
+  longer.
+
+Nothing is shut down on its own. With `CHILL_TIDY=1`, when memory is short
+before an agent's build, chill stops Gradle daemons that have been idle for 5
+minutes; never simulators or emulators.
+
+The sizes are footprints, as in Activity Monitor: they include memory that
+macOS has compressed or moved to swap.
 
 ## Simulators and emulators
 
@@ -140,16 +185,15 @@ A build that names a device waits until no other build uses it:
 - Android: `connected…` and `install…` Gradle tasks use the device in
   `ANDROID_SERIAL`, or all connected devices when it isn't set.
 
-`chill tidy` shuts down the simulators and emulators that no build uses, to
-free memory.
-
 ## Commands
 
 | Command | What it does |
 |---|---|
+| `chill` | What holds memory, and how much can be given back |
+| `chill tidy` | Shut down simulators, emulators and Gradle daemons that nothing uses. `--dry-run` only lists them, `--all` includes devices an agent used a moment ago |
+| `chill stats` | Memory given back and builds that took turns on this computer. `--json` for scripts |
 | `chill status` | What runs, what waits, and how many builds fit. `--json` for scripts |
 | `chill run -- CMD` | Make any other command (a `make` target, say) wait for its turn. `--label` names it, `--device` reserves a device |
-| `chill tidy` | Shut down simulators and emulators that no build uses. `--dry-run` only lists them |
 | `chill version` | The installed version |
 
 ## Settings
@@ -158,6 +202,7 @@ free memory.
 |---|---|
 | `CHILL_MAX=N` | Allow N builds at once |
 | `CHILL_MAX_WAIT=30m` | The longest an agent's command waits before it runs anyway |
+| `CHILL_TIDY=1` | When memory is short before an agent's build, stop Gradle daemons idle for 5 minutes |
 | `CHILL_DISABLE=1` | Turn chill off |
 
 ## How it works
