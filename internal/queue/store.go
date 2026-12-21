@@ -20,11 +20,15 @@ type Store struct {
 }
 
 func (st Store) statePath() string { return filepath.Join(st.Dir, "state.json") }
+func (st Store) notesPath() string { return filepath.Join(st.Dir, "notes.json") }
 
 // Load reads the state without locking. A missing or unreadable file is an
 // empty queue: the state only describes the next few minutes.
 func (st Store) Load() (State, error) {
 	var s State
+	if b, err := os.ReadFile(st.notesPath()); err == nil && json.Unmarshal(b, &s.Notes) != nil {
+		s.Notes = Notes{}
+	}
 	b, err := os.ReadFile(st.statePath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -33,7 +37,7 @@ func (st Store) Load() (State, error) {
 		return s, err
 	}
 	if json.Unmarshal(b, &s) != nil {
-		return State{NextID: s.NextID}, nil
+		return State{NextID: s.NextID, Notes: s.Notes}, nil
 	}
 	return s, nil
 }
@@ -65,10 +69,21 @@ func (st Store) update(fn func(*State) error) error {
 	if err != nil {
 		return err
 	}
+	before, _ := json.Marshal(s.Notes)
 	if err := fn(&s); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(s, "", "  ")
+	if after, _ := json.Marshal(s.Notes); string(after) != string(before) {
+		if err := st.write(st.notesPath(), s.Notes); err != nil {
+			return err
+		}
+	}
+	return st.write(st.statePath(), s)
+}
+
+// write replaces a file in one step, so that readers never see half of it.
+func (st Store) write(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -85,7 +100,7 @@ func (st Store) update(fn func(*State) error) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), st.statePath())
+	return os.Rename(tmp.Name(), path)
 }
 
 // Status is what a waiter knows about its wait.

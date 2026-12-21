@@ -146,7 +146,7 @@ func TestInUse(t *testing.T) {
 	sim := memory.Holder{Kind: memory.Simulator, Device: "ios:id=A"}
 	emu := memory.Holder{Kind: memory.Emulator, Device: "android:emulator-5554"}
 	idle := memory.Holder{Kind: memory.Gradle, Idle: true, IdleSince: now.Add(-time.Hour)}
-	touched := queue.State{Touched: map[string]time.Time{"ios:id=A": now.Add(-5 * time.Minute), "android:*": now.Add(-time.Hour)}}
+	touched := queue.State{Notes: queue.Notes{Touched: map[string]time.Time{"ios:id=A": now.Add(-5 * time.Minute), "android:*": now.Add(-time.Hour)}}}
 	building := func(b detect.Build) queue.View { return queue.View{Builds: []detect.Build{b}} }
 	cases := []struct {
 		name string

@@ -41,6 +41,12 @@ type State struct {
 	Waiting []Entry `json:"waiting"`
 	Granted []Entry `json:"granted"`
 
+	Notes `json:"-"`
+}
+
+// Notes is what chill remembers between builds. It has a file of its own:
+// versions before 0.5 would drop it from the state.
+type Notes struct {
 	Sizes   map[string]uint64    `json:"sizes,omitempty"`   // the most memory each build was seen to take
 	Touched map[string]time.Time `json:"touched,omitempty"` // when agents last used each device
 }

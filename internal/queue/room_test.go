@@ -2,6 +2,7 @@ package queue
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 
@@ -118,5 +119,25 @@ func TestTouchedDevices(t *testing.T) {
 	Touch(&s, []string{"ios:*"}, t0.Add(time.Hour))
 	if at, _ := LastTouch(&s, "ios:id=A"); !at.Equal(t0.Add(time.Hour)) {
 		t.Errorf("the latest use counts, got %v", at)
+	}
+}
+
+// Agents may run different versions of chill on one computer. Versions before
+// 0.5 rewrite state.json without the fields they don't know.
+func TestNotesSurviveAnOlderChill(t *testing.T) {
+	st := Store{Dir: t.TempDir()}
+	if err := st.Update(func(s *State) error {
+		Touch(s, []string{"ios:id=A"}, t0)
+		Learn(s, []detect.Build{{Label: "gradle test", Bytes: 9 * gb}})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(st.statePath(), []byte(`{"next_id":7,"waiting":null,"granted":null}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := st.Load()
+	if _, ok := LastTouch(&s, "ios:id=A"); err != nil || !ok || Need(&s, "gradle test") != 9*gb || s.NextID != 7 {
+		t.Errorf("state = %+v, %v", s, err)
 	}
 }
