@@ -20,11 +20,15 @@ type Store struct {
 }
 
 func (st Store) statePath() string { return filepath.Join(st.Dir, "state.json") }
+func (st Store) notesPath() string { return filepath.Join(st.Dir, "notes.json") }
 
 // Load reads the state without locking. A missing or unreadable file is an
 // empty queue: the state only describes the next few minutes.
 func (st Store) Load() (State, error) {
 	var s State
+	if b, err := os.ReadFile(st.notesPath()); err == nil && json.Unmarshal(b, &s.Notes) != nil {
+		s.Notes = Notes{}
+	}
 	b, err := os.ReadFile(st.statePath())
 	if errors.Is(err, fs.ErrNotExist) {
 		return s, nil
@@ -33,13 +37,13 @@ func (st Store) Load() (State, error) {
 		return s, err
 	}
 	if json.Unmarshal(b, &s) != nil {
-		return State{NextID: s.NextID}, nil
+		return State{NextID: s.NextID, Notes: s.Notes}, nil
 	}
 	return s, nil
 }
 
-// Update locks the state, lets fn change it and writes it back.
-func (st Store) Update(fn func(*State) error) error {
+// Locked runs fn while no other chill process holds the lock.
+func (st Store) Locked(fn func() error) error {
 	if err := os.MkdirAll(st.Dir, 0o700); err != nil {
 		return err
 	}
@@ -52,15 +56,34 @@ func (st Store) Update(fn func(*State) error) error {
 		return err
 	}
 	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+	return fn()
+}
 
+// Update locks the state, lets fn change it and writes it back.
+func (st Store) Update(fn func(*State) error) error {
+	return st.Locked(func() error { return st.update(fn) })
+}
+
+func (st Store) update(fn func(*State) error) error {
 	s, err := st.Load()
 	if err != nil {
 		return err
 	}
+	before, _ := json.Marshal(s.Notes)
 	if err := fn(&s); err != nil {
 		return err
 	}
-	b, err := json.MarshalIndent(s, "", "  ")
+	if after, _ := json.Marshal(s.Notes); string(after) != string(before) {
+		if err := st.write(st.notesPath(), s.Notes); err != nil {
+			return err
+		}
+	}
+	return st.write(st.statePath(), s)
+}
+
+// write replaces a file in one step, so that readers never see half of it.
+func (st Store) write(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -77,7 +100,7 @@ func (st Store) Update(fn func(*State) error) error {
 		os.Remove(tmp.Name())
 		return err
 	}
-	return os.Rename(tmp.Name(), st.statePath())
+	return os.Rename(tmp.Name(), path)
 }
 
 // Status is what a waiter knows about its wait.
@@ -151,9 +174,13 @@ func (w Waiter) Wait(ctx context.Context, e Entry) (Result, error) {
 		}
 		v, m := w.Look()
 		limit, reason := Limit(m, w.Override)
+		if w.Override == 0 {
+			v.Available = m.Available
+		}
 		st := Status{ID: res.ID, Limit: limit, Reason: reason, Running: v.Builds}
 		err := w.Store.Update(func(s *State) error {
 			Prune(s, now(), v)
+			Learn(s, v.Builds)
 			if Position(s, res.ID) == 0 {
 				// Pruned by mistake (say, the PID looked dead): wait again.
 				e.ID = res.ID
@@ -161,11 +188,15 @@ func (w Waiter) Wait(ctx context.Context, e Entry) (Result, error) {
 			}
 			if CanStart(s, res.ID, limit, v) {
 				Grant(s, res.ID, now(), v)
+				Touch(s, e.Devices, now())
 				res.Granted = true
 				return nil
 			}
 			st.Position = Position(s, res.ID)
 			st.Active = Active(s, v)
+			if st.Active < limit && !conflicts(e.Devices, busyDevices(s, v)) {
+				st.Reason = MemoryFull
+			}
 			return nil
 		})
 		if err != nil {

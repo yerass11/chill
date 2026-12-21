@@ -50,7 +50,7 @@ done
 grep -q "VERSION=\"$V\"" "$hook" || { echo "Couldn't write the version into $hook" >&2; exit 1; }
 
 git add "$hook" plugin/plugin.json plugin/.claude-plugin/plugin.json gemini-extension.json plugin.json
-git commit -q -m "Release $V" -m "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+git commit -q -m "Release $V" -m "Co-Authored-By: Claude Code <noreply@anthropic.com>"
 git tag -a "v$V" -m "chill $V"
 git push origin main "v$V"
 

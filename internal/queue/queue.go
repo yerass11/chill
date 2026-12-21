@@ -40,6 +40,15 @@ type State struct {
 	NextID  int     `json:"next_id"`
 	Waiting []Entry `json:"waiting"`
 	Granted []Entry `json:"granted"`
+
+	Notes `json:"-"`
+}
+
+// Notes is what chill remembers between builds. It has a file of its own:
+// versions before 0.5 would drop it from the state.
+type Notes struct {
+	Sizes   map[string]uint64    `json:"sizes,omitempty"`   // the most memory each build was seen to take
+	Touched map[string]time.Time `json:"touched,omitempty"` // when agents last used each device
 }
 
 // View is what is running on the machine right now.
@@ -47,6 +56,7 @@ type View struct {
 	Builds       []detect.Build
 	Alive        func(pid int) bool
 	DescendsFrom func(pid, root int) bool
+	Available    uint64 // memory new builds can take; 0 if unknown
 }
 
 // Add puts a new waiter at the end of the queue and returns its number.
@@ -171,8 +181,11 @@ func busyDevices(s *State, v View) map[string]bool {
 
 // CanStart reports whether waiter id may start now. Waiters go first come,
 // first served; one that waits for a busy device lets those behind it pass.
+// One that waits for memory doesn't: smaller builds would keep it waiting.
 func CanStart(s *State, id, limit int, v View) bool {
-	free := limit - Active(s, v)
+	active := Active(s, v)
+	free := limit - active
+	left := room(s, v)
 	busy := busyDevices(s, v)
 	for _, w := range s.Waiting {
 		if conflicts(w.Devices, busy) {
@@ -184,10 +197,17 @@ func CanStart(s *State, id, limit int, v View) bool {
 		if free <= 0 {
 			return false
 		}
+		// One build may always run; more only while they fit in memory.
+		need := int64(Need(s, w.Label))
+		if v.Available > 0 && active > 0 && need > left {
+			return false
+		}
 		if w.ID == id {
 			return true
 		}
 		free--
+		active++
+		left -= need
 		for _, d := range w.Devices {
 			busy[d] = true
 		}
