@@ -36,7 +36,7 @@ func TestFindHolders(t *testing.T) {
 	hs := Find(procs, Sources{
 		Size:     size,
 		Gradle:   func(pid int, args string) (bool, time.Time) { return pid == 300, idle },
-		Emulator: func(pid int) string { return "emulator-5554" },
+		Emulator: func(pid int, avd string) string { return "emulator-5554" },
 	})
 	byKind := map[string]Holder{}
 	for _, h := range hs {
@@ -114,5 +114,23 @@ func TestGradleState(t *testing.T) {
 	// Without a log chill can't tell, so the daemon counts as busy.
 	if idle, _ := GradleState(999, args, ""); idle {
 		t.Error("a daemon without a log must not count as idle")
+	}
+}
+
+// The emulator doesn't always leave a note with its port, but its arguments
+// may have it.
+func TestEmulatorSerialFromArguments(t *testing.T) {
+	for args, want := range map[string]string{
+		"-avd A -no-window -port 5580": "android:emulator-5580",
+		"-ports 5582,5583 @A":          "android:emulator-5582",
+		"-avd A":                       "",
+	} {
+		hs := Find([]detect.Proc{{PID: 2, PPID: 1, Args: "/sdk/qemu/qemu-system-aarch64 " + args}}, Sources{
+			Size:     size,
+			Emulator: func(int, string) string { return "" },
+		})
+		if len(hs) != 1 || hs[0].Device != want || hs[0].Name != "A" {
+			t.Errorf("%s: %+v, want %q", args, hs, want)
+		}
 	}
 }
