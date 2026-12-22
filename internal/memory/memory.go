@@ -39,7 +39,7 @@ type Holder struct {
 type Sources struct {
 	Size     func(pid int) uint64
 	Gradle   func(pid int, args string) (idle bool, since time.Time)
-	Emulator func(pid int) string // the emulator's serial, or ""
+	Emulator func(pid int, avd string) string // the serial, or "", when its arguments don't say
 }
 
 var simulatorPath = regexp.MustCompile(`/CoreSimulator/Devices/([0-9A-Fa-f-]{36})/`)
@@ -60,8 +60,12 @@ func Find(procs []detect.Proc, src Sources) []Holder {
 			h.Kind, h.Name, h.Device = Simulator, m[1], "ios:id="+m[1]
 		case strings.HasPrefix(filepath.Base(head), "qemu-system-"):
 			h.Kind, h.Name = Emulator, avdName(f)
-			if s := src.Emulator(p.PID); s != "" {
-				h.Device = "android:" + s
+			serial := serialFromArgs(f)
+			if serial == "" {
+				serial = src.Emulator(p.PID, h.Name)
+			}
+			if serial != "" {
+				h.Device = "android:" + serial
 			}
 		case filepath.Base(head) == "java" && strings.Contains(p.Args, gradleDaemon+" "):
 			h.Kind, h.Name = Gradle, strings.Fields(after(p.Args, gradleDaemon))[0]
@@ -93,6 +97,17 @@ func avdName(args []string) string {
 		}
 		if strings.HasPrefix(a, "@") && len(a) > 1 {
 			return a[1:]
+		}
+	}
+	return ""
+}
+
+// serialFromArgs reads -port 5580 or -ports 5580,5581.
+func serialFromArgs(args []string) string {
+	for i, a := range args {
+		if (a == "-port" || a == "-ports") && i+1 < len(args) {
+			port, _, _ := strings.Cut(args[i+1], ",")
+			return "emulator-" + port
 		}
 	}
 	return ""

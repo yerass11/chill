@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -23,6 +24,8 @@ type looker struct {
 	sims   []simulator
 	loaded bool
 	procs  []detect.Proc // from the last look
+
+	serials map[int]string // of emulators, by process
 }
 
 type simulator struct {
@@ -75,13 +78,57 @@ func (l *looker) holders() []memory.Holder {
 			_, env := system.Info(pid)
 			return memory.GradleState(pid, args, env["GRADLE_USER_HOME"])
 		},
-		Emulator: emulatorSerial,
+		Emulator: l.emulatorSerial,
 	})
 }
 
-// emulatorSerial reads the note every running Android emulator leaves about
-// itself.
-func emulatorSerial(pid int) string {
+// emulatorSerial finds the serial number of a running emulator: in the note
+// most emulators leave about themselves, or by asking them through adb.
+func (l *looker) emulatorSerial(pid int, avd string) string {
+	if s, ok := l.serials[pid]; ok {
+		return s
+	}
+	s := noteOfEmulator(pid)
+	if s == "" && avd != "" {
+		s = askEmulators(avd)
+	}
+	if l.serials == nil {
+		l.serials = map[int]string{}
+	}
+	l.serials[pid] = s
+	return s
+}
+
+// askEmulators asks each running emulator for its AVD. Two emulators may run
+// the same one: then nobody can tell them apart, and it returns "".
+func askEmulators(avd string) string {
+	adb := findADB()
+	if adb == "" {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(ctx, adb, "devices").Output()
+	found := ""
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 2 || !strings.HasPrefix(f[0], "emulator-") || f[1] != "device" {
+			continue
+		}
+		name, err := exec.CommandContext(ctx, adb, "-s", f[0], "emu", "avd", "name").Output()
+		first, _, _ := strings.Cut(string(name), "\n")
+		if err != nil || strings.TrimSpace(first) != avd {
+			continue
+		}
+		if found != "" {
+			return ""
+		}
+		found = f[0]
+	}
+	return found
+}
+
+func noteOfEmulator(pid int) string {
 	dirs := []string{filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "avd", "running")}
 	if h, err := os.UserHomeDir(); err == nil {
 		dirs = append(dirs, filepath.Join(h, "Library", "Caches", "TemporaryItems", "avd", "running"),
