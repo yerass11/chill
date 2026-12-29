@@ -78,6 +78,30 @@ func hookCommand(b []byte) (string, bool) {
 	return "", false
 }
 
+// hookDir is the folder the agent's command will run in: the one the agent
+// names, or else the hook's own.
+func hookDir(b []byte) string {
+	var in struct {
+		Cwd string `json:"cwd"`
+	}
+	if json.Unmarshal(b, &in) == nil && filepath.IsAbs(in.Cwd) {
+		return in.Cwd
+	}
+	dir, _ := os.Getwd()
+	return dir
+}
+
+// inBackground reports a command that the agent doesn't wait for (Claude
+// Code's run_in_background).
+func inBackground(b []byte) bool {
+	var in struct {
+		ToolInput struct {
+			Background bool `json:"run_in_background"`
+		} `json:"tool_input"`
+	}
+	return json.Unmarshal(b, &in) == nil && in.ToolInput.Background
+}
+
 // cmdHook runs as an agent's PreToolUse hook. It never blocks a command for
 // good and never fails it: on any problem the command just runs.
 func cmdHook(stdin io.Reader) int {
@@ -93,7 +117,7 @@ func cmdHook(stdin io.Reader) int {
 		return 0
 	}
 	touch(command)
-	job, heavy := detect.Classify(command)
+	job, heavy := detect.ClassifyIn(hookDir(b), command)
 	if !heavy {
 		return 0
 	}
@@ -140,7 +164,8 @@ func agent() int {
 // cmdHookDone runs as an agent's PostToolUse hook. The command has ended, so
 // if it was a build that got a turn, the turn goes back now: a quick build may
 // end before chill ever sees its process, and the turn would otherwise hold a
-// place until it expires.
+// place until it expires. A command in the background has only started: its turn
+// waits for the build to show up.
 func cmdHookDone(stdin io.Reader) int {
 	if disabled() {
 		return 0
@@ -150,10 +175,10 @@ func cmdHookDone(stdin io.Reader) int {
 		return 0
 	}
 	command, ok := hookCommand(b)
-	if !ok || strings.Contains(command, "chill run") {
+	if !ok || strings.Contains(command, "chill run") || inBackground(b) {
 		return 0
 	}
-	job, heavy := detect.Classify(command)
+	job, heavy := detect.ClassifyIn(hookDir(b), command)
 	if !heavy {
 		return 0
 	}

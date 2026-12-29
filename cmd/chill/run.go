@@ -60,7 +60,8 @@ func cmdRun(args []string) int {
 		return runChild(argv, "")
 	}
 
-	job, _ := detect.Classify(shellJoin(argv))
+	dir, _ := os.Getwd()
+	job, _ := detect.ClassifyIn(dir, shellJoin(argv))
 	if opts.label == "" {
 		opts.label = job.Label
 	}

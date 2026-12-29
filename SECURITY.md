@@ -13,6 +13,8 @@ plugin pins each release by its SHA-256 checksum.
 ## What chill does on your machine
 
 - It reads the list of running processes to see which builds run.
+- When an agent's command runs a shell script, it reads that script to see
+  whether it starts a build. It never runs or keeps it.
 - It keeps its queue and the last 1,000 waits in `~/.chill`.
 - Its only network access is the plugin downloading the chill binary from this
   repository's GitHub releases, which it checks against a pinned SHA-256 sum.

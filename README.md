@@ -54,6 +54,10 @@ chill tidy gives back up to 11.1 GB.
   - Tests: Jest, Vitest, Playwright, `bun test`, pytest, tox.
   - Maven, `dotnet build`/`test`, Bazel, `cmake --build`.
 
+  chill also finds the build inside a shell script the command runs
+  (`bash scripts/verify.sh`), a loop, or `bash -c`. For a `make` target, use
+  `chill run -- make build`.
+
   Watch modes and servers never wait: `--watch`, `next dev`, `npm start`,
   `cargo run`, `docker compose up` run right away.
 - **Counts what really runs.** chill reads the process list, so builds you

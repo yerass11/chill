@@ -220,3 +220,45 @@ func TestHookDoneFreesTheTurnOfAFinishedCommand(t *testing.T) {
 		t.Errorf("the next build waited %v: the finished command still held its turn", d)
 	}
 }
+
+// runHook passes one Bash call to a chill hook and returns the queue's state.
+func runHook(t *testing.T, bin, home, step, input string) string {
+	t.Helper()
+	c := exec.Command(bin, step)
+	c.Env = append(os.Environ(), "CHILL_HOME="+home, "CHILL_MAX=1")
+	c.Stdin = strings.NewReader(input)
+	if out, err := c.Output(); err != nil || len(out) != 0 {
+		t.Fatalf("chill %s: out=%q err=%v", step, out, err)
+	}
+	state, _ := os.ReadFile(filepath.Join(home, "state", "state.json"))
+	return string(state)
+}
+
+// The build may be inside a script; the agent says which folder it runs in.
+func TestHookQueuesABuildInsideAScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin, dir := buildChill(t), t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "verify.sh"), []byte("./gradlew test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	state := runHook(t, bin, t.TempDir(), "hook", `{"cwd":"`+dir+`","tool_name":"Bash","tool_input":{"command":"bash verify.sh"}}`)
+	if !strings.Contains(state, "gradlew test") {
+		t.Errorf("no turn for the build in the script: %s", state)
+	}
+}
+
+// A command sent to the background "ends" for the agent at once, before its
+// build shows up. Its turn must stay until the build does.
+func TestHookDoneKeepsTheTurnOfABackgroundCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin, home := buildChill(t), t.TempDir()
+	input := `{"tool_name":"Bash","tool_input":{"command":"swift build","run_in_background":true}}`
+	runHook(t, bin, home, "hook", input)
+	if state := runHook(t, bin, home, "hook-done", input); !strings.Contains(state, "swift build") {
+		t.Errorf("the turn was given back before the build started: %s", state)
+	}
+}

@@ -4,6 +4,7 @@ package detect
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -16,25 +17,7 @@ type Job struct {
 
 // Classify reports whether a shell command line starts a heavy build, and which
 // devices that build will use.
-func Classify(command string) (Job, bool) {
-	var job Job
-	found := false
-	for _, seg := range splitCommands(command) {
-		kind, words, env := classifySegment(seg)
-		if kind == "" {
-			continue
-		}
-		if !found {
-			job.Kind = kind
-			job.Label = label(words)
-			found = true
-		}
-		for _, d := range devicesFor(kind, words, env) {
-			job.Devices = appendUnique(job.Devices, d)
-		}
-	}
-	return job, found
-}
+func Classify(command string) (Job, bool) { return ClassifyIn("", command) }
 
 // classifySegment looks at one simple command (no ;, &&, | and so on). It returns
 // the kind of build, the words from the build tool on, and the environment set
@@ -126,6 +109,17 @@ func stripPrefixes(words []string, env map[string]string) (rest []string, script
 				words = words[2:]
 			}
 			words = skipFlags(words)
+		case "nohup":
+			words = words[1:]
+		case "timeout", "gtimeout":
+			for words = words[1:]; len(words) > 1 && strings.HasPrefix(words[0], "-"); words = words[1:] {
+				if words[0] == "-k" || words[0] == "-s" {
+					words = words[1:]
+				}
+			}
+			if len(words) > 0 {
+				words = words[1:] // how long
+			}
 		case "arch":
 			words = skipFlags(words[1:])
 		case "bundle", "uv", "poetry":
@@ -307,20 +301,26 @@ func appendUnique(list []string, s string) []string {
 
 // splitCommands splits a shell command line into simple commands, each a list of
 // words with quotes removed. It understands quotes, backslashes, the operators
-// ; & && || | ( ) and newlines, and leaves out redirections (2>&1, > file); it
-// does not expand anything.
+// ; & && || | ( ) and newlines, and leaves out redirections (2>&1, > file) and
+// here-documents that hold a program in another language; it does not expand
+// anything.
 func splitCommands(line string) [][]string {
 	var (
 		cmds  [][]string
 		words []string
 		cur   strings.Builder
 		inTok bool
-		skip  bool // the next word is a redirection's target
+		skip  bool   // the next word is a redirection's target
+		here  bool   // ...and that redirection is <<
+		end   string // the line that ends a program in a here-document
 	)
 	endWord := func() {
 		if inTok {
 			if skip {
-				skip = false
+				if here && slices.ContainsFunc(words, otherLanguage) {
+					end = strings.TrimPrefix(cur.String(), "-")
+				}
+				skip, here = false, false
 			} else {
 				words = append(words, cur.String())
 			}
@@ -330,7 +330,7 @@ func splitCommands(line string) [][]string {
 	}
 	endCmd := func() {
 		endWord()
-		skip = false
+		skip, here = false, false
 		if len(words) > 0 {
 			cmds = append(cmds, words)
 			words = nil
@@ -374,10 +374,11 @@ func splitCommands(line string) [][]string {
 			} else {
 				endWord()
 			}
+			from := i
 			for i+1 < len(line) && strings.IndexByte("<>&|", line[i+1]) >= 0 {
 				i++
 			}
-			skip = true
+			skip, here = true, line[from:i+1] == "<<"
 		case c == '&' && i+1 < len(line) && line[i+1] == '>':
 			// &> and &>> send both outputs to a file.
 			endWord()
@@ -387,6 +388,10 @@ func splitCommands(line string) [][]string {
 			skip = true
 		case c == ';' || c == '&' || c == '|' || c == '\n' || c == '(' || c == ')':
 			endCmd()
+			if c == '\n' && end != "" {
+				i += hereDocument(line[i+1:], end)
+				end = ""
+			}
 		case c == '#' && !inTok:
 			// A comment runs to the end of the line.
 			for i < len(line) && line[i] != '\n' {
@@ -400,6 +405,26 @@ func splitCommands(line string) [][]string {
 	}
 	endCmd()
 	return cmds
+}
+
+// otherLanguage reports a program that reads code from a here-document, unlike
+// a shell, or cat writing a script.
+func otherLanguage(word string) bool {
+	head := filepath.Base(word)
+	return interpreter(head) || head == "ruby" || head == "perl"
+}
+
+// hereDocument is the length of a here-document up to its last line, or 0 if
+// that line is missing.
+func hereDocument(text, end string) int {
+	n := 0
+	for l := range strings.Lines(text) {
+		if strings.Trim(l, "\t\r\n") == end {
+			return n + len(strings.TrimRight(l, "\n"))
+		}
+		n += len(l)
+	}
+	return 0
 }
 
 func digits(s string) bool {
