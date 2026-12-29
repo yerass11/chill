@@ -2,6 +2,7 @@ package detect
 
 import (
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -183,6 +184,30 @@ func (t Tree) AgentOf(pid int) int {
 		}
 	}
 	return 0
+}
+
+// ShellsRunning finds the shells under root that run a script with this file
+// name. Of nested ones it lists the outermost, which lasts as long as the whole
+// command.
+func (t Tree) ShellsRunning(name string, root int) []int {
+	runs := func(pid int) bool { return isShell(t.args[pid]) && strings.Contains(t.args[pid], name) }
+	var out []int
+	for pid := range t.args {
+		if !runs(pid) {
+			continue
+		}
+		for _, a := range t.Ancestors(pid) {
+			if a == root {
+				out = append(out, pid)
+				break
+			}
+			if runs(a) {
+				break
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 func isShell(args string) bool {

@@ -142,7 +142,7 @@ func cmdHook(stdin io.Reader) int {
 		}
 	}
 	w := queue.Waiter{Store: store(), Look: l.look, Override: maxOverride()}
-	res, err := w.Wait(ctx, queue.Entry{PID: pid, Owner: owner, Label: job.Label, Devices: l.canon(job.Devices)})
+	res, err := w.Wait(ctx, queue.Entry{PID: pid, Owner: owner, Label: job.Label, Devices: l.canon(job.Devices), Script: job.Script})
 	if err == nil {
 		remember(job.Label, res.Waited, "agent")
 	}

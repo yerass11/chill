@@ -192,3 +192,56 @@ func TestClassifySkipsProgramsInHereDocuments(t *testing.T) {
 		}
 	}
 }
+
+// Scripts often run their steps through a function of their own.
+func TestClassifyFollowsAScriptsOwnFunctions(t *testing.T) {
+	dir := project(t, map[string]string{
+		"steps.sh": "step() {\n    local title=\"$1\"\n    shift\n    \"$@\"\n}\nstep \"Lint\" lint .\nstep \"The build\" xcodebuild -scheme App build\n",
+		"outer.sh": "function step { shift; \"$@\"; }\nstep \"All steps\" bash steps.sh\n",
+		"log.sh":   "say() { echo \"$@\"; }\nsay \"xcodebuild failed\"\nsay done\n",
+	})
+	for cmd, want := range map[string]string{
+		"bash steps.sh": "xcodebuild -scheme App build",
+		"bash outer.sh": "xcodebuild -scheme App build",
+		"quiet() { \"$@\" > log; }; quiet swift test": "swift test",
+		"bash log.sh":     "",
+		"step swift test": "", // no such function here
+	} {
+		if job, ok := ClassifyIn(dir, cmd); ok != (want != "") || job.Label != want {
+			t.Errorf("ClassifyIn(%q) = %+v, %v; want %q", cmd, job, ok, want)
+		}
+	}
+}
+
+func TestClassifyNamesTheScriptWithTheBuild(t *testing.T) {
+	dir := project(t, map[string]string{
+		"scripts/verify.sh": verifySh,
+		"scripts/all.sh":    "bash scripts/verify.sh\n",
+	})
+	for cmd, want := range map[string]string{
+		"bash scripts/verify.sh":                    "verify.sh",
+		"S=scripts; for i in 1; do $S/all.sh; done": "all.sh", // the one the command runs
+		"./gradlew test":                            "",
+	} {
+		if job, _ := ClassifyIn(dir, cmd); job.Script != want {
+			t.Errorf("ClassifyIn(%q).Script = %q, want %q", cmd, job.Script, want)
+		}
+	}
+}
+
+func TestShellsRunningFindsTheWholeCommand(t *testing.T) {
+	tree := NewTree([]Proc{
+		{PID: 10, PPID: 1, Args: "claude"},
+		{PID: 11, PPID: 10, Args: "/bin/zsh -c eval 'time bash $S/verify.sh | tail'"},
+		{PID: 12, PPID: 11, Args: "bash /p/scripts/verify.sh"},
+		{PID: 13, PPID: 10, Args: "tail -f verify.sh.log"},
+		{PID: 20, PPID: 1, Args: "codex"},
+		{PID: 21, PPID: 20, Args: "bash scripts/verify.sh"},
+	})
+	if got := tree.ShellsRunning("verify.sh", 10); !reflect.DeepEqual(got, []int{11}) {
+		t.Errorf("under 10: %v, want only the outer shell 11", got)
+	}
+	if got := tree.ShellsRunning("verify.sh", 20); !reflect.DeepEqual(got, []int{21}) {
+		t.Errorf("under 20: %v, want 21", got)
+	}
+}

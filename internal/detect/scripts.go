@@ -4,6 +4,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -22,22 +23,36 @@ const (
 type place struct {
 	dir   string            // current folder, "" if unknown
 	vars  map[string]string // variables set so far; $0, $1... in a script
+	funcs map[string]bool   // functions the text defines
 	depth int
+}
+
+// function matches the start of a shell function: "name() {" or "function name".
+var function = regexp.MustCompile(`(?m)(?:^|[\s;&|])(?:([\w-]+)\s*\(\s*\)|function\s+([\w-]+))`)
+
+func newPlace(dir string) *place {
+	return &place{dir: dir, vars: map[string]string{}, funcs: map[string]bool{}}
 }
 
 // ClassifyIn is Classify for a command that will run in dir. It also looks into
 // the shell scripts the command runs.
 func ClassifyIn(dir, command string) (Job, bool) {
-	return classify(command, &place{dir: dir, vars: map[string]string{}})
+	return newPlace(dir).classify(command)
 }
 
-func classify(command string, at *place) (Job, bool) {
+func (at *place) classify(command string) (Job, bool) {
+	for _, m := range function.FindAllStringSubmatch(command, -1) {
+		at.funcs[m[1]+m[2]] = true
+	}
 	var job Job
 	found := false
 	add := func(j Job) {
 		if !found {
 			job.Kind, job.Label = j.Kind, j.Label
 			found = true
+		}
+		if job.Script == "" {
+			job.Script = j.Script
 		}
 		for _, d := range j.Devices {
 			job.Devices = appendUnique(job.Devices, d)
@@ -48,16 +63,34 @@ func classify(command string, at *place) (Job, bool) {
 		if at.follow(seg) {
 			continue
 		}
-		kind, words, env := classifySegment(seg)
-		if kind == "" {
-			if j, ok := at.inside(seg); ok {
-				add(j)
-			}
-			continue
+		if j, ok := at.command(seg); ok {
+			add(j)
 		}
-		add(at.job(kind, words, env))
 	}
 	return job, found
+}
+
+// command looks for a build in one simple command.
+func (at *place) command(words []string) (Job, bool) {
+	if kind, w, env := classifySegment(words); kind != "" {
+		return at.job(kind, w, env), true
+	}
+	if j, ok := at.inside(words); ok {
+		return j, true
+	}
+	// A function of the script's own may run its arguments:
+	// step "Unit tests" ./gradlew test
+	if words = withoutAssignments(words); len(words) > 0 && at.funcs[words[0]] {
+		for i := 1; i < len(words); i++ {
+			if at.funcs[words[i]] {
+				continue
+			}
+			if j, ok := at.command(words[i:]); ok {
+				return j, true
+			}
+		}
+	}
+	return Job{}, false
 }
 
 func (at *place) job(kind string, words []string, env map[string]string) Job {
@@ -137,7 +170,9 @@ func (at *place) inside(words []string) (Job, bool) {
 			if len(args) < 2 {
 				return Job{}, false
 			}
-			return classify(args[1], &place{dir: at.dir, vars: maps.Clone(at.vars), depth: at.depth + 1})
+			sub := newPlace(at.dir)
+			sub.vars, sub.depth = maps.Clone(at.vars), at.depth+1
+			return sub.classify(args[1])
 		case strings.HasSuffix(flag, "o") && len(args) > 1: // -o pipefail
 			args = args[1:]
 		}
@@ -158,14 +193,20 @@ func (at *place) script(words []string, env map[string]string) (Job, bool) {
 	if err != nil || strings.Contains(string(text), "chill run") {
 		return Job{}, false
 	}
-	vars := map[string]string{"0": path}
+	sub := newPlace(at.dir)
+	sub.depth = at.depth + 1
+	sub.vars["0"] = path
 	for name, value := range env {
-		vars[name] = at.expand(value)
+		sub.vars[name] = at.expand(value)
 	}
 	for i, arg := range words[1:] {
-		vars[strconv.Itoa(i+1)] = at.expand(arg)
+		sub.vars[strconv.Itoa(i+1)] = at.expand(arg)
 	}
-	return classify(string(text), &place{dir: at.dir, vars: vars, depth: at.depth + 1})
+	job, ok := sub.classify(string(text))
+	if ok {
+		job.Script = filepath.Base(path)
+	}
+	return job, ok
 }
 
 // path is the absolute path of a word, or "" if that can't be known.

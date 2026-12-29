@@ -226,7 +226,9 @@ BeforeTool and AfterTool):
 
 chill doesn't keep track of builds itself. It reads the process list: a
 command that got its turn holds a place for up to two minutes until its build
-shows up or its command ends, and from then on the running build is what counts. The queue lives in
+shows up or its command ends, and from then on the running build is what counts.
+A script with a build inside holds its place until it ends, or until it has run
+no build for ten minutes. The queue lives in
 `~/.chill/state`, guarded by a file lock.
 
 ## Uninstall

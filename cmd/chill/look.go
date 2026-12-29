@@ -66,7 +66,7 @@ func (l *looker) look() (queue.View, queue.Machine) {
 		}
 	}
 	alive := func(pid int) bool { return system.Alive(pid) && !zombies[pid] }
-	return queue.View{Builds: builds, Alive: alive, DescendsFrom: tree.DescendsFrom}, system.ReadMachine()
+	return queue.View{Builds: builds, Alive: alive, DescendsFrom: tree.DescendsFrom, Scripts: tree.ShellsRunning}, system.ReadMachine()
 }
 
 // holders lists the simulators, emulators and Gradle daemons seen in the last

@@ -9,6 +9,7 @@ package queue
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +20,10 @@ import (
 // GrantTTL is how long a grant waits for its build to show up. It covers the
 // time the agent's own permission prompt may take.
 const GrantTTL = 2 * time.Minute
+
+// ScriptIdle is how long a script keeps its turn without a build: it may have
+// moved on to showing logs or running a server.
+const ScriptIdle = 10 * time.Minute
 
 // Machine is what Limit needs to know about the computer.
 type Machine = system.Machine
@@ -31,8 +36,10 @@ type Entry struct {
 	Pinned  bool      `json:"pinned,omitempty"` // the turn lasts as long as Owner lives (chill run)
 	Label   string    `json:"label"`
 	Devices []string  `json:"devices,omitempty"`
-	Since   time.Time `json:"since"`           // when it started waiting, then when it got its turn
-	Known   []int     `json:"known,omitempty"` // builds already under Owner when the turn was given
+	Script  string    `json:"script,omitempty"` // file name of the script the build is in
+	Since   time.Time `json:"since"`            // when it started waiting, then when it got its turn
+	Seen    time.Time `json:"seen,omitzero"`    // when a build last ran in the script
+	Known   []int     `json:"known,omitempty"`  // builds and scripts already under Owner when the turn was given
 }
 
 // State is what all chill processes share, in one file.
@@ -56,7 +63,8 @@ type View struct {
 	Builds       []detect.Build
 	Alive        func(pid int) bool
 	DescendsFrom func(pid, root int) bool
-	Available    uint64 // memory new builds can take; 0 if unknown
+	Scripts      func(name string, owner int) []int // shells under owner that run the script
+	Available    uint64                             // memory new builds can take; 0 if unknown
 }
 
 // Add puts a new waiter at the end of the queue and returns its number.
@@ -84,6 +92,24 @@ func Prune(s *State, now time.Time, v View) {
 	}
 	s.Waiting = waiting
 
+	// A script holds its turn itself, from its start to its end: it may work for
+	// minutes before its build, and start several.
+	for i := range s.Granted {
+		g := &s.Granted[i]
+		if g.Script == "" {
+			continue
+		}
+		if !g.Pinned {
+			if pid := newScript(*g, s, v); pid > 0 {
+				g.Owner, g.Pinned, g.Seen = pid, true, now
+			}
+		}
+		if g.Pinned && slices.ContainsFunc(v.Builds, func(b detect.Build) bool { return v.DescendsFrom(b.PID, g.Owner) }) {
+			g.Seen = now
+		}
+	}
+	builds := Counted(s, v) // those that aren't part of a pinned turn
+
 	// Grants are kept oldest first. Each new build uses up one grant of its
 	// owner, the oldest: one agent may hold several grants at once.
 	var granted []Entry
@@ -92,11 +118,14 @@ func Prune(s *State, now time.Time, v View) {
 		if !v.Alive(g.Owner) {
 			continue
 		}
+		if g.Pinned && g.Script != "" && now.Sub(g.Seen) > ScriptIdle {
+			continue
+		}
 		if !g.Pinned {
 			if now.Sub(g.Since) > GrantTTL {
 				continue
 			}
-			if b, ok := newBuild(g, v, used); ok {
+			if b, ok := newBuild(g, v, builds, used); ok {
 				used = append(used, b)
 				continue
 			}
@@ -130,13 +159,28 @@ func Done(s *State, owner int, label string) {
 
 // newBuild finds a build under the grant's owner that wasn't there at grant
 // time and hasn't used up another grant.
-func newBuild(g Entry, v View, used []int) (int, bool) {
-	for _, b := range v.Builds {
+func newBuild(g Entry, v View, builds []detect.Build, used []int) (int, bool) {
+	for _, b := range builds {
 		if v.DescendsFrom(b.PID, g.Owner) && !contains(g.Known, b.PID) && !contains(used, b.PID) {
 			return b.PID, true
 		}
 	}
 	return 0, false
+}
+
+// newScript finds the shell that runs the grant's script: one that wasn't there
+// at grant time and holds no other turn.
+func newScript(g Entry, s *State, v View) int {
+	if v.Scripts == nil {
+		return 0
+	}
+	for _, pid := range v.Scripts(g.Script, g.Owner) {
+		held := slices.ContainsFunc(s.Granted, func(o Entry) bool { return o.Pinned && o.Owner == pid })
+		if !held && !contains(g.Known, pid) {
+			return pid
+		}
+	}
+	return 0
 }
 
 // Counted returns the builds that take a place of their own: all but those
@@ -227,6 +271,9 @@ func Grant(s *State, id int, now time.Time, v View) {
 			if v.DescendsFrom(b.PID, w.Owner) {
 				w.Known = append(w.Known, b.PID)
 			}
+		}
+		if w.Script != "" && v.Scripts != nil {
+			w.Known = append(w.Known, v.Scripts(w.Script, w.Owner)...)
 		}
 		s.Waiting = append(s.Waiting[:i], s.Waiting[i+1:]...)
 		s.Granted = append(s.Granted, w)

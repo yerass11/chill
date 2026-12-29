@@ -13,6 +13,7 @@ type Job struct {
 	Kind    string   // ios, android, swift, flutter, fastlane, react-native, expo
 	Label   string   // short human-readable command
 	Devices []string // devices it needs alone, such as "ios:name=iPhone 17" or "android:*"
+	Script  string   // file name of the script that starts it, if any
 }
 
 // Classify reports whether a shell command line starts a heavy build, and which
