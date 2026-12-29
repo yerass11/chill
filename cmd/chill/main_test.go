@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -260,5 +261,34 @@ func TestHookDoneKeepsTheTurnOfABackgroundCommand(t *testing.T) {
 	runHook(t, bin, home, "hook", input)
 	if state := runHook(t, bin, home, "hook-done", input); !strings.Contains(state, "swift build") {
 		t.Errorf("the turn was given back before the build started: %s", state)
+	}
+}
+
+// Nobody may be waiting while a background script runs. Its turn must still be
+// tied to the script, or it would outlive a quick one by up to two minutes.
+func TestHookDoneTiesTheTurnToABackgroundScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin, home, dir := buildChill(t), t.TempDir(), t.TempDir()
+	path := filepath.Join(dir, "verify.sh")
+	if err := os.WriteFile(path, []byte("sleep 30\nswift build\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	input := `{"cwd":"` + dir + `","tool_name":"Bash","tool_input":{"command":"bash verify.sh","run_in_background":true}}`
+	runHook(t, bin, home, "hook", input)
+	script := exec.Command("bash", path)
+	if err := script.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer script.Wait()
+	defer script.Process.Kill()
+	ps := fmt.Sprintf("%d 1 agent\n%d %d bash %s\n", os.Getpid(), script.Process.Pid, os.Getpid(), path)
+	if err := os.WriteFile(os.Getenv("CHILL_TEST_PS"), []byte(ps), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := runHook(t, bin, home, "hook-done", input)
+	if !strings.Contains(state, `"pinned": true`) || !strings.Contains(state, fmt.Sprintf(`"owner": %d`, script.Process.Pid)) {
+		t.Errorf("the turn should follow script %d: %s", script.Process.Pid, state)
 	}
 }

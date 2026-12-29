@@ -175,7 +175,7 @@ func cmdHookDone(stdin io.Reader) int {
 		return 0
 	}
 	command, ok := hookCommand(b)
-	if !ok || strings.Contains(command, "chill run") || inBackground(b) {
+	if !ok || strings.Contains(command, "chill run") {
 		return 0
 	}
 	job, heavy := detect.ClassifyIn(hookDir(b), command)
@@ -184,6 +184,10 @@ func cmdHookDone(stdin io.Reader) int {
 	}
 	owner := agent()
 	l := &looker{}
+	if inBackground(b) {
+		l.awaitStart(owner, job.Label)
+		return 0
+	}
 	v, _ := l.look()
 	_ = store().Update(func(s *queue.State) error {
 		// A build seen running has already used up its turn: don't free
@@ -251,4 +255,26 @@ func readHistory(n int) []historyEntry {
 		out = out[len(out)-n:]
 	}
 	return out
+}
+
+// awaitStart gives a background command two seconds to show its build or its
+// script, so that the turn is tied to them and ends when they do. If neither
+// shows up, the turn stays until it expires.
+func (l *looker) awaitStart(owner int, label string) {
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		started := true
+		v, _ := l.look()
+		err := store().Update(func(s *queue.State) error {
+			queue.Prune(s, time.Now(), v)
+			for _, g := range s.Granted {
+				if g.Owner == owner && g.Label == label && !g.Pinned {
+					started = false
+				}
+			}
+			return nil
+		})
+		if started || err != nil {
+			return
+		}
+	}
 }
