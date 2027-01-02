@@ -238,8 +238,8 @@ on, and that is the most for this computer (24 GB of memory). On now:
 This covers `simctl boot`, `emulator -avd`, tests with `xcodebuild -destination`
 and the simulator panel of the Claude app, also in loops and in scripts chill can
 read. Where it can't tell beforehand, as with Xcode or a script that picks a
-device itself, Claude Code hears about it right after. chill never turns a
-simulator off. Set your own number with `CHILL_MAX_DEVICES`, or 0 for no limit.
+device itself, Claude Code hears about it right after. chill turns nothing off
+on its own. Set your own number with `CHILL_MAX_DEVICES`, or 0 for no limit.
 
 A simulator can also grow: a fresh one takes 2 to 3 GB, and two that had been
 running tests held 13 GB each on our Mac. When one is over 6 GB, chill advises
