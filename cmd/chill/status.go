@@ -17,6 +17,9 @@ type statusJSON struct {
 	Running  []itemJSON `json:"running"`
 	Starting []itemJSON `json:"starting"`
 	Waiting  []itemJSON `json:"waiting"`
+
+	Devices     int `json:"devices"`      // simulators and emulators that are on
+	DeviceLimit int `json:"device_limit"` // 0: none
 }
 
 type itemJSON struct {
@@ -42,7 +45,8 @@ func cmdStatus(args []string) int {
 	}
 	queue.Prune(&s, time.Now(), v)
 
-	out := statusJSON{Version: version, Limit: limit, Reason: reason}
+	on, _ := l.running(nil)
+	out := statusJSON{Version: version, Limit: limit, Reason: reason, Devices: len(on), DeviceLimit: deviceLimit(m)}
 	for _, h := range queue.Holders(&s, time.Now(), v) {
 		it := itemJSON{PID: h.PID, Label: h.Label, Devices: h.Devices, From: h.From, Seconds: int(h.For.Seconds()), Stuck: h.Stuck, Small: h.Small}
 		if h.Starts {
@@ -62,6 +66,13 @@ func cmdStatus(args []string) int {
 	}
 
 	fmt.Printf("chill %s · up to %d %s at a time (%s)\n", version, limit, plural(limit, "build", "builds"), reason)
+	if out.Devices > 0 {
+		most := ""
+		if out.DeviceLimit > 0 {
+			most = fmt.Sprintf(", %d at most", out.DeviceLimit)
+		}
+		fmt.Printf("%d %s on%s\n", out.Devices, plural(out.Devices, "simulator or emulator is", "simulators and emulators are"), most)
+	}
 	section := func(title string, items []itemJSON, numbered bool) {
 		if len(items) == 0 {
 			return

@@ -57,6 +57,8 @@ type State struct {
 	Begun   []Entry `json:"begun,omitempty"`   // jobs whose time is being taken
 	Tickets []Entry `json:"tickets,omitempty"` // commands asked to wait by themselves
 
+	Starting []Starting `json:"starting,omitempty"` // devices being turned on
+
 	Notes `json:"-"`
 }
 
@@ -66,6 +68,8 @@ type Notes struct {
 	Sizes   map[string]uint64    `json:"sizes,omitempty"`   // the most memory each build was seen to take
 	Touched map[string]time.Time `json:"touched,omitempty"` // when agents last used each device
 	Took    map[string][]int     `json:"took,omitempty"`    // how many seconds each small job took lately
+	Users   map[string]User      `json:"users,omitempty"`   // who last used each device
+	Told    map[string]time.Time `json:"told,omitempty"`    // when a chat was last told that its device holds too much
 }
 
 // View is what is running on the machine right now.

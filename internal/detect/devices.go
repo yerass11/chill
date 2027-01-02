@@ -1,7 +1,6 @@
 package detect
 
 import (
-	"path/filepath"
 	"regexp"
 	"strings"
 )
@@ -11,21 +10,23 @@ var simulatorID = regexp.MustCompile(`[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-F
 // DeviceUse lists the simulators and emulators a command works with, so that
 // chill tidy keeps the ones an agent is using: "ios:id=…", "android:serial",
 // or "ios:*" and "android:*" when it doesn't say which.
-func DeviceUse(command string) []string {
+func DeviceUse(command string) []string { return DeviceUseIn("", command) }
+
+// DeviceUseIn is DeviceUse for a command that will run in dir. It follows
+// variables, files with an id in them, loops and scripts.
+func DeviceUseIn(dir, command string) []string {
 	var out []string
 	add := func(d string) { out = appendUnique(out, d) }
-	for _, seg := range splitCommands(command) {
-		env := map[string]string{}
-		words, _ := stripPrefixes(seg, env)
-		if len(words) == 0 {
-			continue
+	newPlace(dir).walk(command, func(at *place, words []string, env map[string]string) {
+		args := make([]string, len(words)-1)
+		for i, w := range words[1:] {
+			args[i] = at.expand(w)
 		}
-		args := words[1:]
-		switch strings.ToLower(strings.Trim(filepath.Base(words[0]), `"${}`)) {
+		switch program(words[0]) {
 		case "simctl":
 			switch firstPlain(args) {
 			case "", "list", "help", "shutdown", "delete", "erase", "create", "runtime":
-				continue
+				return
 			}
 			add(iosIn(args))
 		case "idb", "axe":
@@ -37,9 +38,9 @@ func DeviceUse(command string) []string {
 			}
 			switch firstPlain(args) {
 			case "", "devices", "start-server", "kill-server", "version", "help", "emu":
-				continue
+				return
 			}
-			if serial == "" {
+			if serial = at.expand(serial); serial == "" || strings.Contains(serial, "$") {
 				serial = "*"
 			}
 			add("android:" + serial)
@@ -47,7 +48,7 @@ func DeviceUse(command string) []string {
 			add("ios:*")
 			add("android:*")
 		}
-	}
+	})
 	return out
 }
 
@@ -56,4 +57,13 @@ func iosIn(args []string) string {
 		return "ios:id=" + strings.ToUpper(id)
 	}
 	return "ios:*"
+}
+
+// Simulator names a simulator the way the rest of chill does, by its id or its
+// name; "ios:*" when there is neither.
+func Simulator(name string) string {
+	if name == "" {
+		return "ios:*"
+	}
+	return newPlace("").device("ios:", name)
 }

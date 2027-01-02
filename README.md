@@ -17,7 +17,8 @@ chill puts those builds in line. Heavy builds wait for their turn, as many run
 at once as your memory and temperature allow, and each simulator or emulator
 serves one build at a time. Your agents' commands run unchanged: they just
 start a little later when the computer is busy. Small jobs, like one test file,
-don't wait at all.
+don't wait at all. And an agent can't turn on a third simulator on a computer
+that has memory for two.
 
 And when the builds are done, their tools stay: simulators, emulators and Gradle
 daemons nobody uses. chill shows what they hold and gives it back:
@@ -44,9 +45,10 @@ chill tidy gives back up to 11.1 GB.
   Antigravity or Gemini CLI. That's it. It also works in apps that run these
   agents, such as T3 Code.
 - **Nothing changes in your commands.** chill only decides *when* a build
-  starts. It never rewrites or approves anything. The one thing it may ask an
-  agent is to start a background command again in a way that waits by itself, so
-  that the agent can go on working.
+  starts. It never rewrites or approves anything. It sends a command back to the
+  agent in two cases: a background command that has to wait, which the agent
+  starts again in a way that waits by itself, and one that would turn on more
+  simulators than the computer has memory for.
 - **Small jobs don't wait.** One to three test files named one by one, and unit
   tests and builds that took under 20 seconds lately, run beside the builds.
 - **A stuck build doesn't hold up the rest.** One that has done nothing for 3
@@ -69,6 +71,9 @@ chill tidy gives back up to 11.1 GB.
 
   Watch modes and servers never wait: `--watch`, `next dev`, `npm start`,
   `cargo run`, `docker compose up` run right away.
+- **No pile of simulators.** At most one simulator or emulator per 12 GB of
+  memory is on, and never fewer than two are allowed. The agent that wants one
+  more hears which are on, who uses them and which one it may turn off.
 - **Counts what really runs.** chill reads the process list, so builds you
   start by hand count too, and a build that is stopped or crashes never leaves
   a stuck turn behind.
@@ -213,6 +218,33 @@ A build that names a device waits until no other build uses it:
 - Android: `connected…` and `install…` Gradle tasks use the device in
   `ANDROID_SERIAL`, or all connected devices when it isn't set.
 
+### How many may be on
+
+One that is on holds memory whether a build uses it or not, so chill limits them:
+one per 12 GB of memory, and at least two (16 or 24 GB: 2, 36 GB: 3, 64 GB: 5).
+Simulators and emulators count together, also those you start by hand.
+
+When an agent's command would turn on one more, chill doesn't run it and answers
+at once:
+
+```
+chill: this was not run. With it, more than 2 simulators and emulators would be
+on, and that is the most for this computer (24 GB of memory). On now:
+- iPhone 17, 2.1 GB, an agent used it 3m ago (Checkout screen)
+- iPad Pro 13-inch (M5), 2.4 GB, nothing has used it lately. Unless the user is
+  looking at it, you may turn it off: xcrun simctl shutdown 10CFC0F1-...
+```
+
+This covers `simctl boot`, `emulator -avd`, tests with `xcodebuild -destination`
+and the simulator panel of the Claude app, also in loops and in scripts chill can
+read. Where it can't tell beforehand, as with Xcode or a script that picks a
+device itself, Claude Code hears about it right after. chill never turns a
+simulator off. Set your own number with `CHILL_MAX_DEVICES`, or 0 for no limit.
+
+A simulator can also grow: a fresh one takes 2 to 3 GB, and two that had been
+running tests held 13 GB each on our Mac. When one is over 6 GB, chill advises
+the chat that uses it to restart it (Claude Code).
+
 ## Commands
 
 | Command | What it does |
@@ -230,6 +262,7 @@ A build that names a device waits until no other build uses it:
 | Variable | Effect |
 |---|---|
 | `CHILL_MAX=N` | Allow N builds at once |
+| `CHILL_MAX_DEVICES=N` | Allow N simulators and emulators to be on at once; 0 for no limit |
 | `CHILL_MAX_WAIT=30m` | The longest an agent's command waits before it runs anyway |
 | `CHILL_TIDY=1` | When memory is short before an agent's build, stop Gradle daemons idle for 5 minutes |
 | `CHILL_DISABLE=1` | Turn chill off |
@@ -249,6 +282,9 @@ BeforeTool and AfterTool):
    sends it back once with a ticket. The agent starts it again as `chill wait 17;
    <command>`, which waits by itself and keeps its place in line.
    If your permission rules ask about it, allow `Bash(~/.chill/bin/chill wait:*)`.
+   A command that would turn on too many simulators or emulators isn't run
+   either: the agent gets the reason instead. In Claude Code the hook also runs
+   before the calls of its simulator panel.
 3. **After each shell command**, `chill hook-done` gives the turn back if the
    command was a build, so a build that ends in a few seconds doesn't keep its
    place.

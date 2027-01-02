@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -16,11 +17,26 @@ import (
 type call struct {
 	Event      string `json:"hook_event_name"`
 	Cwd        string `json:"cwd"`
+	Session    string `json:"session_id"`
 	Transcript string `json:"transcript_path"`
+	ToolName   string `json:"tool_name"`
+	CamelName  string `json:"toolName"` // Copilot CLI
 	ToolInput  struct {
 		Background bool `json:"run_in_background"` // Claude Code: the agent doesn't wait for it
+
+		// The simulator panel in the Claude app.
+		Action string `json:"action"`
+		Device string `json:"device"`
+		UDID   string `json:"udid"`
 	} `json:"tool_input"`
 }
+
+// panel reports a call of the simulator panel in the Claude app.
+func (c call) panel() bool { return c.ToolName == "mcp__Claude_Code_iOS_Simulator__control" }
+
+// canRefuse reports an agent that understands when a hook keeps a command from
+// running: all but Antigravity.
+func (c call) canRefuse() bool { return c.ToolName+c.CamelName != "" && c.ToolName != "run_command" }
 
 func readCall(b []byte) call {
 	var c call
@@ -47,8 +63,12 @@ func (c call) claude() bool {
 // from names whoever runs the command, for the others in line: the title of
 // the chat in Claude Code, or else the project dir is in.
 func (c call) from(dir string) string {
-	if c.claude() {
-		if t := chatTitle(c.Transcript); t != "" {
+	return caller(c.Transcript, dir)
+}
+
+func caller(transcript, dir string) string {
+	if (call{Transcript: transcript}).claude() {
+		if t := chatTitle(transcript); t != "" {
 			return t
 		}
 	}
@@ -122,12 +142,28 @@ func ticketIn(command string) int {
 
 // say prints what Claude Code should know, next to the command's result.
 func say(text string) {
-	answer(map[string]any{"hookEventName": "PreToolUse", "additionalContext": text})
+	sayAt("PreToolUse", text)
 }
 
-// sendBack keeps a command from starting and says what to run instead.
+func sayAt(event, text string) {
+	answer(map[string]any{"hookEventName": event, "additionalContext": text})
+}
+
+// sendBack keeps a command of Claude Code from starting and says what to do
+// instead.
 func sendBack(text string) {
 	answer(map[string]any{"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": text})
+}
+
+// refuse is sendBack for any agent. It returns the hook's exit code: the others
+// take 2 as a no, and read the reason from stderr.
+func refuse(c call, text string) int {
+	if c.claude() {
+		sendBack(text)
+		return 0
+	}
+	fmt.Fprintln(os.Stderr, text)
+	return 2
 }
 
 func answer(out map[string]any) {

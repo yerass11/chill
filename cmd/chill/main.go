@@ -20,7 +20,8 @@ const usageText = `chill keeps your computer cool while AI agents build.
 
 Heavy builds and test runs (xcodebuild, Gradle, cargo, go test, docker build,
 npm run build, jest, pytest, ...) wait for their turn, and each simulator or
-emulator serves one build at a time.
+emulator serves one build at a time. Agents can't turn on more simulators and
+emulators than the computer has memory for.
 
 Usage:
   chill                        what holds memory, and how much can be given back
@@ -41,6 +42,8 @@ Usage:
 Settings (environment variables):
   CHILL_MAX=N         allow N builds at once (default: from memory and heat)
   CHILL_MAX_WAIT=30m  the longest an agent's command waits before it runs anyway
+  CHILL_MAX_DEVICES=N allow N simulators and emulators to be on at once
+                      (default: one per 12 GB of memory, at least 2; 0: any number)
   CHILL_TIDY=1        when memory is short before an agent's build, stop Gradle
                       daemons that have been idle for 5 minutes
   CHILL_DISABLE=1     turn chill off

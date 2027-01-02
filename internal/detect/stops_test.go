@@ -143,6 +143,11 @@ func TestFastlaneLanesThatOnlyUploadAreNotBuilds(t *testing.T) {
 			t.Errorf("fastlane %s: heavy = %v, want %v", lane, ok, heavy)
 		}
 	}
+	for command, heavy := range map[string]bool{"run google_play_track_version_codes track:beta": false, "run gradle task:assemble": true, "run sh command:x": true} {
+		if _, ok := ClassifyIn(dir, "fastlane "+command); ok != heavy {
+			t.Errorf("fastlane %s: heavy = %v, want %v", command, ok, heavy)
+		}
+	}
 	if _, ok := ClassifyIn(dir, "bundle exec fastlane deliver --force"); ok {
 		t.Error("fastlane deliver only uploads")
 	}

@@ -25,6 +25,9 @@ func (at *place) laneBuilds(args []string) bool {
 	if in(lane, "ios", "android", "mac") && len(args) > 1 && !strings.Contains(args[1], ":") {
 		lane = args[1]
 	}
+	if lane == "run" && len(args) > 1 { // one action, without a lane
+		return args[1] == "sh" || buildAction.MatchString(args[1])
+	}
 	if at.dir == "" {
 		return true
 	}

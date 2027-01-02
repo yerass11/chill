@@ -131,6 +131,11 @@ func stripPrefixes(words []string, env map[string]string) (rest []string, script
 			if len(words) > 0 {
 				words = words[1:] // how long
 			}
+		case "perl": // macOS has no timeout: perl -e 'alarm 600; exec @ARGV' CMD
+			if len(words) < 4 || words[1] != "-e" || !strings.Contains(words[2], "exec @ARGV") {
+				return words, false
+			}
+			words = words[3:]
 		case "arch":
 			words = skipFlags(words[1:])
 		case "bundle", "uv", "poetry":
@@ -212,9 +217,23 @@ func devicesFor(kind string, words []string, env map[string]string) []string {
 	return nil
 }
 
-// iosDestinations reads xcodebuild's -destination arguments.
+// iosDestinations lists the devices in xcodebuild's -destination arguments.
 func iosDestinations(args []string) []string {
 	var out []string
+	for _, fields := range destinations(args) {
+		if id := fields["id"]; id != "" {
+			out = appendUnique(out, "ios:id="+id)
+		} else if name := fields["name"]; name != "" {
+			out = appendUnique(out, "ios:name="+name)
+		}
+	}
+	return out
+}
+
+// destinations reads xcodebuild's -destination arguments, those that name one
+// device: platform=iOS Simulator,name=iPhone 17.
+func destinations(args []string) []map[string]string {
+	var out []map[string]string
 	for i := 0; i < len(args); i++ {
 		var spec string
 		switch {
@@ -226,30 +245,17 @@ func iosDestinations(args []string) []string {
 		default:
 			continue
 		}
-		if d := iosDevice(spec); d != "" {
-			out = appendUnique(out, d)
+		fields := map[string]string{}
+		for _, part := range strings.Split(spec, ",") {
+			if k, v, ok := strings.Cut(part, "="); ok {
+				fields[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			}
+		}
+		if _, generic := fields["generic/platform"]; !generic {
+			out = append(out, fields)
 		}
 	}
 	return out
-}
-
-func iosDevice(spec string) string {
-	fields := map[string]string{}
-	for _, part := range strings.Split(spec, ",") {
-		if k, v, ok := strings.Cut(part, "="); ok {
-			fields[strings.TrimSpace(k)] = strings.TrimSpace(v)
-		}
-	}
-	if _, generic := fields["generic/platform"]; generic {
-		return ""
-	}
-	if id := fields["id"]; id != "" {
-		return "ios:id=" + id
-	}
-	if name := fields["name"]; name != "" {
-		return "ios:name=" + name
-	}
-	return ""
 }
 
 // tasks returns the Gradle arguments that are tasks, not options.

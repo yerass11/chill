@@ -23,6 +23,16 @@
             "statusMessage": "Waiting for a free build slot (chill)"
           }
         ]
+      },
+      {
+        "matcher": "mcp__Claude_Code_iOS_Simulator__control",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/chill-hook\" hook",
+            "timeout": 30
+          }
+        ]
       }
     ],
     "PostToolUse": [

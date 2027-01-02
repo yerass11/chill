@@ -79,8 +79,9 @@ func hookCommand(b []byte) (string, bool) {
 	return "", false
 }
 
-// cmdHook runs as an agent's PreToolUse hook. It never blocks a command for
-// good and never fails it: on any problem the command just runs.
+// cmdHook runs as an agent's PreToolUse hook. It makes a build wait
+// for its turn and sends back a command that would turn on too many simulators.
+// On any problem the command just runs.
 func cmdHook(stdin io.Reader) int {
 	if disabled() {
 		return 0
@@ -89,22 +90,35 @@ func cmdHook(stdin io.Reader) int {
 	if err != nil {
 		return 0
 	}
+	c := readCall(b)
+	if c.panel() {
+		return cmdPanel(c)
+	}
 	command, ok := hookCommand(b)
 	if !ok || strings.Contains(command, "chill run") {
 		return 0
 	}
-	c := readCall(b)
 	background, ticket := c.ToolInput.Background, ticketIn(command)
-	touch(command)
-	if background && ticket > 0 {
-		return 0 // it waits by itself
-	}
 	job, heavy := detect.ClassifyIn(c.dir(), command)
-	if !heavy {
+
+	// A command may not turn on more simulators and emulators than the computer
+	// runs at once. If it has to wait first, look again when its turn has come.
+	l := &looker{}
+	stops := detect.StopsIn(c.dir(), command)
+	switches := detect.SwitchesIn(c.dir(), command)
+	if why := l.tooMany(c, switches, stops, !heavy); why != "" {
+		return refuse(c, why)
+	}
+	notes := l.used(c, append(detect.DeviceUseIn(c.dir(), command), job.Devices...))
+	defer func() {
+		if notes != "" {
+			say(notes)
+		}
+	}()
+	if !heavy || background && ticket > 0 { // the latter waits by itself
 		return 0
 	}
 
-	l := &looker{}
 	e := queue.Entry{PID: os.Getpid(), Owner: agent(), Kind: queue.JobKind(job), Label: job.Label, Devices: l.canon(job.Devices),
 		Script: job.Script, From: c.from(job.Dir), Key: queue.JobKey(job), Named: job.Small}
 	if background {
@@ -112,9 +126,13 @@ func cmdHook(stdin io.Reader) int {
 	}
 	if l.passes(e, queue.JobKey(job)) {
 		remember(e.Label, queue.Result{Granted: true}, "agent")
+		if why := l.tooMany(c, switches, stops, true); why != "" {
+			notes = ""
+			return refuse(c, why)
+		}
 		return 0
 	}
-	e.Kills = l.stopped(detect.StopsIn(c.dir(), command))
+	e.Kills = l.stopped(stops)
 	if autoTidy() && job.Kind != "android" {
 		// A Gradle build would use the daemon itself.
 		if s, err := store().Load(); err == nil {
@@ -154,12 +172,18 @@ func cmdHook(stdin io.Reader) int {
 				"To go on working while it waits, run the same command again in the background with this in front of it: %s wait %d; "+
 				"It then waits for its turn by itself and keeps its place in line.",
 				behind(res.Holders), chillPath(), e.ID))
+			notes = ""
 			return 0
 		}
 	}
 	remember(job.Label, res, "agent")
+	if why := l.tooMany(c, switches, stops, true); why != "" {
+		_ = store().Update(func(s *queue.State) error { queue.Done(s, e.Owner, e.Label); return nil })
+		notes = ""
+		return refuse(c, why)
+	}
 	if c.claude() && res.Waited >= patience {
-		say(fmt.Sprintf("chill: this command waited %s for its turn behind %s. That is not the command's own time.", round(res.Waited), behind(res.Holders)))
+		notes = strings.TrimSpace(fmt.Sprintf("chill: this command waited %s for its turn behind %s. That is not the command's own time.\n%s", round(res.Waited), behind(res.Holders), notes))
 	}
 	return 0
 }
@@ -224,6 +248,16 @@ func cmdHookDone(stdin io.Reader) int {
 		return 0
 	}
 	c := readCall(b)
+	owner := agent()
+	l := &looker{}
+	if turnsOn(c.dir(), command) {
+		if !c.ToolInput.Background {
+			_ = store().Update(func(s *queue.State) error { queue.Settled(s, owner, time.Now()); return nil })
+		}
+		if text := l.stillTooMany(); text != "" && c.claude() {
+			sayAt(c.Event, text)
+		}
+	}
 	if c.ToolInput.Background && ticketIn(command) > 0 {
 		return 0
 	}
@@ -231,8 +265,6 @@ func cmdHookDone(stdin io.Reader) int {
 	if !heavy {
 		return 0
 	}
-	owner := agent()
-	l := &looker{}
 	if c.ToolInput.Background {
 		l.awaitStart(owner, job.Label)
 		return 0

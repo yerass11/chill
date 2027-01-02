@@ -149,55 +149,90 @@ func (at *place) follow(words []string) bool {
 func (at *place) inside(words []string) (Job, bool) {
 	env := map[string]string{}
 	words, packageScript := stripPrefixes(words, env)
-	if packageScript || len(words) == 0 || at.depth >= maxDepth {
+	if packageScript || at.depth >= maxDepth {
 		return Job{}, false
+	}
+	text, script := nested(words)
+	if text != "" {
+		return at.sub().classify(text)
+	}
+	if len(script) == 0 {
+		return Job{}, false
+	}
+	if kind, w, e := classifySegment(script); kind != "" { // sh gradlew test
+		maps.Copy(env, e)
+		return at.job(kind, w, env), true
+	}
+	return at.script(script, env)
+}
+
+// nested is what a shell in words runs: the text after -c, or a script and its
+// arguments.
+func nested(words []string) (text string, script []string) {
+	if len(words) == 0 {
+		return "", nil
 	}
 	if !in(filepath.Base(words[0]), "sh", "bash", "zsh", "dash", "ksh") {
 		// Programs run by their path are read only if their name says they're
 		// shell scripts: many tools are small shell wrappers.
 		if strings.Contains(words[0], "/") && in(filepath.Ext(words[0]), ".sh", ".bash", ".zsh", ".command") {
-			return at.script(words, env)
+			return "", words
 		}
-		return Job{}, false
+		return "", nil
 	}
 	for args := words[1:]; len(args) > 0; args = args[1:] {
 		flag := args[0]
 		switch {
 		case !strings.HasPrefix(flag, "-") && !strings.HasPrefix(flag, "+"):
-			if kind, w, e := classifySegment(args); kind != "" { // sh gradlew test
-				maps.Copy(env, e)
-				return at.job(kind, w, env), true
-			}
-			return at.script(args, env)
+			return "", args
 		case strings.HasPrefix(flag, "--"):
 		case strings.Contains(flag, "n"): // only checks the syntax
-			return Job{}, false
+			return "", nil
 		case strings.Contains(flag, "c"):
 			if len(args) < 2 {
-				return Job{}, false
+				return "", nil
 			}
-			sub := newPlace(at.dir)
-			sub.vars, sub.depth = maps.Clone(at.vars), at.depth+1
-			return sub.classify(args[1])
+			return args[1], nil
 		case strings.HasSuffix(flag, "o") && len(args) > 1: // -o pipefail
 			args = args[1:]
 		}
 	}
-	return Job{}, false
+	return "", nil
+}
+
+// sub is the place of a shell started here.
+func (at *place) sub() *place {
+	sub := newPlace(at.dir)
+	sub.vars, sub.depth = maps.Clone(at.vars), at.depth+1
+	return sub
 }
 
 // script looks for a build in a script's text; words are its path and arguments.
 func (at *place) script(words []string, env map[string]string) (Job, bool) {
+	sub, text := at.open(words, env)
+	// A script that calls chill run takes its turn itself. With one more turn
+	// for the script, the two would wait for each other.
+	if sub == nil || strings.Contains(text, "chill run") {
+		return Job{}, false
+	}
+	job, ok := sub.classify(text)
+	if ok {
+		job.Script = filepath.Base(sub.vars["0"])
+	}
+	return job, ok
+}
+
+// open reads the script that words run, and the place its text runs in: nil if
+// it can't be read.
+func (at *place) open(words []string, env map[string]string) (*place, string) {
 	path := at.path(words[0])
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > maxScript {
-		return Job{}, false
+		return nil, ""
 	}
 	text, err := os.ReadFile(path)
-	// A script that calls chill run takes its turn itself. With one more turn
-	// for the script, the two would wait for each other.
-	if err != nil || strings.Contains(string(text), "chill run") {
-		return Job{}, false
+	if err != nil {
+		return nil, ""
 	}
 	sub := newPlace(at.dir)
 	sub.depth = at.depth + 1
@@ -208,11 +243,7 @@ func (at *place) script(words []string, env map[string]string) (Job, bool) {
 	for i, arg := range words[1:] {
 		sub.vars[strconv.Itoa(i+1)] = at.expand(arg)
 	}
-	job, ok := sub.classify(string(text))
-	if ok {
-		job.Script = filepath.Base(path)
-	}
-	return job, ok
+	return sub, string(text)
 }
 
 // path is the absolute path of a word, or "" if that can't be known.
@@ -241,6 +272,9 @@ func (at *place) expand(word string) string {
 	}
 	return os.Expand(word, func(name string) string {
 		plain, fallback, hasFallback := strings.Cut(name, ":-")
+		if file, ok := strings.CutPrefix(name, fileMark); ok {
+			return at.contents(file)
+		}
 		if v := at.vars[plain]; v != "" {
 			return v
 		}
