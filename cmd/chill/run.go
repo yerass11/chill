@@ -60,7 +60,8 @@ func cmdRun(args []string) int {
 		return runChild(argv, "")
 	}
 
-	job, _ := detect.Classify(shellJoin(argv))
+	dir, _ := os.Getwd()
+	job, _ := detect.ClassifyIn(dir, shellJoin(argv))
 	if opts.label == "" {
 		opts.label = job.Label
 	}
@@ -73,7 +74,7 @@ func cmdRun(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	pid := os.Getpid()
 	w := queue.Waiter{Store: store(), Look: l.look, Override: maxOverride(), OnWait: progress(opts.label)}
-	res, err := w.Wait(ctx, queue.Entry{PID: pid, Owner: pid, Pinned: true, Label: opts.label, Devices: devices})
+	res, err := w.Wait(ctx, queue.Entry{PID: pid, Owner: pid, Pinned: true, Kind: job.Kind, Label: opts.label, Devices: devices, From: project(dir)})
 	interrupted := ctx.Err() != nil // checked before stop(), which cancels ctx
 	stop()
 	if interrupted {
@@ -86,7 +87,7 @@ func cmdRun(args []string) int {
 		fmt.Fprintf(os.Stderr, "[chill] your turn after %s\n", round(res.Waited))
 	}
 	if err == nil {
-		remember(opts.label, res.Waited, "run")
+		remember(opts.label, res, "run")
 	}
 	code := runChild(argv, strconv.Itoa(res.ID))
 	// Free the place at once rather than when the next waiter notices we're gone.
@@ -106,8 +107,8 @@ func progress(label string) func(queue.Status) {
 			return
 		}
 		lastPos, lastAt = st.Position, time.Now()
-		fmt.Fprintf(os.Stderr, "[chill] %s waits: #%d in line, %d of %d running (%s). See: chill status\n",
-			label, st.Position, st.Active, st.Limit, st.Reason)
+		fmt.Fprintf(os.Stderr, "[chill] %s waits: #%d in line, %d of %d running (%s), behind %s. See: chill status\n",
+			label, st.Position, st.Active, st.Limit, st.Reason, behind(st.Holders))
 	}
 }
 

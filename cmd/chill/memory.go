@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/yerass11/chill/internal/detect"
 	"github.com/yerass11/chill/internal/memory"
 	"github.com/yerass11/chill/internal/queue"
 	"github.com/yerass11/chill/internal/system"
@@ -115,6 +114,9 @@ func cmdMemory() int {
 				why = "idle for " + ago(now.Sub(h.IdleSince))
 			}
 		}
+		if h.Kind == memory.Simulator && h.Bytes >= swollen {
+			why += "; a fresh one takes 2 to 3 GB, a restart gives the rest back"
+		}
 		rows = append(rows, [3]string{h.Kind + "  " + l.holderName(h), size(h.Bytes), why})
 	}
 	table("Left running by your tools", rows)
@@ -193,17 +195,4 @@ func ago(d time.Duration) string {
 		return fmt.Sprintf("%dh", int(d.Hours()))
 	}
 	return fmt.Sprintf("%dd", int(d.Hours()/24))
-}
-
-// touch notes the devices an agent's command works with, so that chill tidy
-// keeps them.
-func touch(command string) {
-	devices := detect.DeviceUse(command)
-	if len(devices) == 0 {
-		return
-	}
-	_ = store().Update(func(s *queue.State) error {
-		queue.Touch(s, devices, time.Now())
-		return nil
-	})
 }

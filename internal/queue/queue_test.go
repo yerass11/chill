@@ -217,3 +217,87 @@ func TestLimit(t *testing.T) {
 		}
 	}
 }
+
+// scriptView adds the scripts that run: by the agent they run under.
+func scriptView(v View, scripts map[int][]int) View {
+	v.Scripts = func(name string, owner int) []int { return scripts[owner] }
+	return v
+}
+
+// A script may work for minutes before its build, and start several builds. Its
+// turn lasts as long as the script does.
+func TestAScriptKeepsItsTurnBetweenBuilds(t *testing.T) {
+	e := waiting(1, 11, 10)
+	e.Script = "verify.sh"
+	s := State{Waiting: []Entry{e, waiting(2, 21, 20)}}
+	parents := map[int]int{10: 1, 11: 10, 20: 1, 21: 20}
+	Grant(&s, 1, t0, view(parents))
+	parents[12] = 10 // the script
+	runs := map[int][]int{10: {12}}
+	at := func(d time.Duration, builds ...detect.Build) {
+		t.Helper()
+		v := scriptView(view(parents, builds...), runs)
+		Prune(&s, t0.Add(d), v)
+		if CanStart(&s, 2, 1, v) {
+			t.Errorf("after %v: #2 should wait for the script", d)
+		}
+		if got := Active(&s, v); got != 1 {
+			t.Errorf("after %v: Active = %d, want 1: the script and its build are one", d, got)
+		}
+	}
+	at(time.Second)
+	at(7 * time.Minute) // still no build
+	parents[13] = 12
+	at(8*time.Minute, detect.Build{PID: 13, Kind: "ios"})
+	delete(parents, 13)
+	at(16 * time.Minute) // between two builds
+
+	delete(parents, 12) // the script ends
+	v := scriptView(view(parents), nil)
+	Prune(&s, t0.Add(17*time.Minute), v)
+	if !CanStart(&s, 2, 1, v) {
+		t.Errorf("#2 should start once the script is done: %+v", s.Granted)
+	}
+}
+
+// A script may also build once and then show logs for hours.
+func TestAScriptWithoutBuildsGivesItsTurnBack(t *testing.T) {
+	e := waiting(1, 11, 10)
+	e.Script = "run.sh"
+	s := State{Waiting: []Entry{e}}
+	parents := map[int]int{10: 1, 11: 10}
+	Grant(&s, 1, t0, view(parents))
+	parents[12], parents[13] = 10, 12
+	runs := map[int][]int{10: {12}}
+	Prune(&s, t0.Add(5*time.Minute), scriptView(view(parents, detect.Build{PID: 13}), runs))
+	delete(parents, 13)
+	Prune(&s, t0.Add(5*time.Minute+ScriptIdle-time.Second), scriptView(view(parents), runs))
+	if len(s.Granted) != 1 {
+		t.Fatal("the turn should stay a while after the build")
+	}
+	Prune(&s, t0.Add(5*time.Minute+ScriptIdle+time.Second), scriptView(view(parents), runs))
+	if len(s.Granted) != 0 {
+		t.Errorf("the turn should be given back: %+v", s.Granted)
+	}
+}
+
+// The same agent can run a script and a build side by side: each has its turn.
+func TestAScriptsBuildLeavesOtherTurnsAlone(t *testing.T) {
+	old := waiting(1, 11, 10)
+	old.Script = "verify.sh"
+	s := State{Waiting: []Entry{old, waiting(2, 13, 10)}}
+	parents := map[int]int{10: 1, 11: 10, 13: 10, 9: 10}
+	before := scriptView(view(parents), map[int][]int{10: {9}}) // the same script, started earlier
+	Grant(&s, 1, t0, before)
+	Grant(&s, 2, t0, before)
+	Prune(&s, t0.Add(time.Second), before)
+	if s.Granted[0].Pinned {
+		t.Error("a script that ran before the turn isn't the one that got it")
+	}
+	parents[12], parents[14] = 10, 12
+	v := scriptView(view(parents, detect.Build{PID: 14}), map[int][]int{10: {9, 12}})
+	Prune(&s, t0.Add(2*time.Second), v)
+	if len(s.Granted) != 2 || s.Granted[0].Owner != 12 || s.Granted[1].ID != 2 {
+		t.Errorf("#1 should follow its script and #2 still wait for its build: %+v", s.Granted)
+	}
+}

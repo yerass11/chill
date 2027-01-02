@@ -4,7 +4,23 @@ import (
 	"encoding/binary"
 	"reflect"
 	"testing"
+	"time"
 )
+
+func TestParseClock(t *testing.T) {
+	for text, want := range map[string]time.Duration{
+		"0:12.36":     12360 * time.Millisecond, // macOS
+		"123:45.00":   123*time.Minute + 45*time.Second,
+		"00:01:02":    62 * time.Second, // Linux
+		"2-03:04:05":  51*time.Hour + 4*time.Minute + 5*time.Second,
+		"    ":        0,
+		"not a clock": 0,
+	} {
+		if got := parseClock(text); got != want {
+			t.Errorf("parseClock(%q) = %v, want %v", text, got, want)
+		}
+	}
+}
 
 func procArgs2(argv, env []string) []byte {
 	buf := make([]byte, 4)
@@ -50,9 +66,12 @@ func TestParseMeminfo(t *testing.T) {
 }
 
 func TestParsePSStatSetsZombiesApart(t *testing.T) {
-	procs, zombies := parsePSStat("  10     1 Ss   /bin/zsh -l\n  11    10 Z    (sleep)\n  12    10 R+   /usr/bin/xcodebuild -scheme App build\n")
-	if len(procs) != 2 || procs[1].PID != 12 || procs[1].Args != "/usr/bin/xcodebuild -scheme App build" {
+	procs, zombies := parsePSStat("  10     1 Ss    0:00.10    01:02 /bin/zsh -l\n  11    10 Z    0:00.00    00:05 (sleep)\n  12    10 R+   1:02.50 01:10:03 /usr/bin/xcodebuild -scheme App  build\n")
+	if len(procs) != 2 || procs[1].PID != 12 || procs[1].PPID != 10 || procs[1].Args != "/usr/bin/xcodebuild -scheme App  build" {
 		t.Errorf("procs = %+v", procs)
+	}
+	if procs[1].CPU != 62500*time.Millisecond || procs[1].Age != 70*time.Minute+3*time.Second {
+		t.Errorf("CPU = %v, age = %v", procs[1].CPU, procs[1].Age)
 	}
 	if !zombies[11] || len(zombies) != 1 {
 		t.Errorf("zombies = %v", zombies)

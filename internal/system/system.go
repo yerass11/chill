@@ -6,10 +6,12 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"math"
 	"os/exec"
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/yerass11/chill/internal/detect"
 )
@@ -17,7 +19,7 @@ import (
 // Procs lists every process with its parent and arguments, and the zombies:
 // processes that ended but that their parent hasn't collected yet.
 func Procs() ([]detect.Proc, map[int]bool, error) {
-	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=,args=").Output()
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=,time=,etime=,args=").Output()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -25,28 +27,54 @@ func Procs() ([]detect.Proc, map[int]bool, error) {
 	return procs, zombies, nil
 }
 
-// parsePSStat reads `ps -A -o pid=,ppid=,stat=,args=`, setting zombies apart.
+// parsePSStat reads `ps -A -o pid=,ppid=,stat=,time=,etime=,args=`, setting
+// zombies apart.
 func parsePSStat(out string) ([]detect.Proc, map[int]bool) {
-	var b strings.Builder
+	var procs []detect.Proc
 	zombies := map[int]bool{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Fields(line)
-		if len(f) < 3 {
+		if len(f) < 5 {
+			continue
+		}
+		pid, err1 := strconv.Atoi(f[0])
+		ppid, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil {
 			continue
 		}
 		if strings.HasPrefix(f[2], "Z") {
-			if pid, err := strconv.Atoi(f[0]); err == nil {
-				zombies[pid] = true
-			}
+			zombies[pid] = true
 			continue
 		}
 		rest := strings.TrimSpace(line)
-		for _, x := range f[:3] {
+		for _, x := range f[:5] {
 			rest = strings.TrimSpace(strings.TrimPrefix(rest, x))
 		}
-		b.WriteString(f[0] + " " + f[1] + " " + rest + "\n")
+		procs = append(procs, detect.Proc{PID: pid, PPID: ppid, Args: rest, CPU: parseClock(f[3]), Age: parseClock(f[4])})
 	}
-	return detect.ParsePS(b.String()), zombies
+	return procs, zombies
+}
+
+// parseClock reads the times of ps: [[days-]hours:]minutes:seconds, where macOS
+// adds hundredths to processor time. It returns 0 for anything else.
+func parseClock(s string) time.Duration {
+	days, rest, ok := strings.Cut(strings.TrimSpace(s), "-")
+	if !ok {
+		days, rest = "0", days
+	}
+	d, err := strconv.Atoi(days)
+	if err != nil {
+		return 0
+	}
+	seconds := 0.0
+	for _, part := range strings.Split(rest, ":") {
+		n, err := strconv.ParseFloat(part, 64)
+		if err != nil {
+			return 0
+		}
+		seconds = seconds*60 + n
+	}
+	return time.Duration(d)*24*time.Hour + time.Duration(math.Round(seconds*100))*10*time.Millisecond
 }
 
 // Alive reports whether a process exists.

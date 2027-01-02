@@ -17,6 +17,9 @@ type statusJSON struct {
 	Running  []itemJSON `json:"running"`
 	Starting []itemJSON `json:"starting"`
 	Waiting  []itemJSON `json:"waiting"`
+
+	Devices     int `json:"devices"`      // simulators and emulators that are on
+	DeviceLimit int `json:"device_limit"` // 0: none
 }
 
 type itemJSON struct {
@@ -24,7 +27,10 @@ type itemJSON struct {
 	PID     int      `json:"pid"`
 	Label   string   `json:"label"`
 	Devices []string `json:"devices,omitempty"`
+	From    string   `json:"from,omitempty"` // the chat or project it runs for
 	Seconds int      `json:"seconds,omitempty"`
+	Stuck   bool     `json:"stuck,omitempty"` // it does nothing and takes no place
+	Small   bool     `json:"small,omitempty"` // it runs beside the builds
 }
 
 func cmdStatus(args []string) int {
@@ -39,22 +45,19 @@ func cmdStatus(args []string) int {
 	}
 	queue.Prune(&s, time.Now(), v)
 
-	out := statusJSON{Version: version, Limit: limit, Reason: reason}
-	for _, b := range queue.Counted(&s, v) {
-		out.Running = append(out.Running, itemJSON{PID: b.PID, Label: b.Label, Devices: b.Devices})
-	}
-	for _, g := range s.Granted {
-		it := itemJSON{ID: g.ID, PID: g.Owner, Label: g.Label, Devices: g.Devices, Seconds: int(time.Since(g.Since).Seconds())}
-		if g.Pinned {
-			// chill run: its command runs now.
-			out.Running = append(out.Running, it)
-		} else {
+	on, _ := l.running(nil)
+	out := statusJSON{Version: version, Limit: limit, Reason: reason, Devices: len(on), DeviceLimit: deviceLimit(m)}
+	for _, h := range queue.Holders(&s, time.Now(), v) {
+		it := itemJSON{PID: h.PID, Label: h.Label, Devices: h.Devices, From: h.From, Seconds: int(h.For.Seconds()), Stuck: h.Stuck, Small: h.Small}
+		if h.Starts {
 			// An agent got its turn; its build hasn't shown up yet.
 			out.Starting = append(out.Starting, it)
+		} else {
+			out.Running = append(out.Running, it)
 		}
 	}
 	for _, w := range s.Waiting {
-		out.Waiting = append(out.Waiting, itemJSON{ID: w.ID, PID: w.PID, Label: w.Label, Devices: w.Devices, Seconds: int(time.Since(w.Since).Seconds())})
+		out.Waiting = append(out.Waiting, itemJSON{ID: w.ID, PID: w.PID, Label: w.Label, Devices: w.Devices, From: w.From, Seconds: int(time.Since(w.Since).Seconds())})
 	}
 	if asJSON {
 		b, _ := json.MarshalIndent(out, "", "  ")
@@ -63,6 +66,13 @@ func cmdStatus(args []string) int {
 	}
 
 	fmt.Printf("chill %s · up to %d %s at a time (%s)\n", version, limit, plural(limit, "build", "builds"), reason)
+	if out.Devices > 0 {
+		most := ""
+		if out.DeviceLimit > 0 {
+			most = fmt.Sprintf(", %d at most", out.DeviceLimit)
+		}
+		fmt.Printf("%d %s on%s\n", out.Devices, plural(out.Devices, "simulator or emulator is", "simulators and emulators are"), most)
+	}
 	section := func(title string, items []itemJSON, numbered bool) {
 		if len(items) == 0 {
 			return
@@ -84,6 +94,15 @@ func cmdStatus(args []string) int {
 			if it.Seconds > 0 {
 				line += "  " + (time.Duration(it.Seconds) * time.Second).String()
 			}
+			if it.From != "" {
+				line += "  for " + it.From
+			}
+			switch {
+			case it.Stuck:
+				line += "  (stuck: no work for minutes, takes no place)"
+			case it.Small:
+				line += "  (small: takes no place)"
+			}
 			fmt.Println(line)
 		}
 	}
@@ -100,6 +119,9 @@ func cmdStatus(args []string) int {
 		fmt.Println("\nRecent waits:")
 		for _, e := range h {
 			fmt.Printf("  %s  waited %-7s %s\n", e.At.Local().Format("Jan 2 15:04"), (time.Duration(e.WaitedSeconds) * time.Second).String(), e.Label)
+			if e.Behind != "" {
+				fmt.Printf("  %22s %s\n", "behind", e.Behind)
+			}
 		}
 	}
 	return 0

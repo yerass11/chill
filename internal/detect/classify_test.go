@@ -20,6 +20,7 @@ func TestClassifyHeavyCommands(t *testing.T) {
 		{"./gradlew :app:connectedDebugAndroidTest", "android", []string{"android:*"}},
 		{"ANDROID_SERIAL=emulator-5556 ./gradlew installDebug", "android", []string{"android:emulator-5556"}},
 		{"gradle build --no-daemon", "android", nil},
+		{"perl -e 'alarm 590; exec @ARGV' ./gradlew assembleDebug", "android", nil},
 		{"swift build -c release", "swift", nil},
 		{"swift test", "swift", nil},
 		{"flutter build apk", "flutter", nil},

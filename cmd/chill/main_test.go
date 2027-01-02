@@ -1,10 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -61,20 +63,31 @@ func TestSplitRunArgs(t *testing.T) {
 	}
 }
 
-// buildChill compiles the command into a temporary folder.
+// built is the command, compiled once for all tests. TestMain deletes it.
+var built = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "chill-test")
+	if err != nil {
+		return "", err
+	}
+	bin := filepath.Join(dir, "chill")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		return bin, fmt.Errorf("go build: %v\n%s", err, out)
+	}
+	// Launch it once, so the slow first launch of a new binary (macOS checks
+	// it) doesn't count in the timings of the tests.
+	return bin, exec.Command(bin, "version").Run()
+})
+
+// buildChill returns the compiled command, which sees no processes yet.
 func buildChill(t *testing.T) string {
 	t.Helper()
 	empty := filepath.Join(t.TempDir(), "ps.txt")
 	os.WriteFile(empty, nil, 0o600)
 	t.Setenv("CHILL_TEST_PS", empty)
-	bin := filepath.Join(t.TempDir(), "chill")
-	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
+	bin, err := built()
 	if err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+		t.Fatal(err)
 	}
-	// Launch it once, so the slow first launch of a new binary (macOS checks
-	// it) doesn't count in the timings below.
-	exec.Command(bin, "version").Run()
 	return bin
 }
 
@@ -218,5 +231,76 @@ func TestHookDoneFreesTheTurnOfAFinishedCommand(t *testing.T) {
 	hook("hook-done")
 	if d := hook("hook"); d > 2*time.Second {
 		t.Errorf("the next build waited %v: the finished command still held its turn", d)
+	}
+}
+
+// runHook passes one Bash call to a chill hook and returns the queue's state.
+func runHook(t *testing.T, bin, home, step, input string) string {
+	t.Helper()
+	c := exec.Command(bin, step)
+	c.Env = append(os.Environ(), "CHILL_HOME="+home, "CHILL_MAX=1")
+	c.Stdin = strings.NewReader(input)
+	if out, err := c.Output(); err != nil || len(out) != 0 {
+		t.Fatalf("chill %s: out=%q err=%v", step, out, err)
+	}
+	state, _ := os.ReadFile(filepath.Join(home, "state", "state.json"))
+	return string(state)
+}
+
+// The build may be inside a script; the agent says which folder it runs in.
+func TestHookQueuesABuildInsideAScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin, dir := buildChill(t), t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "verify.sh"), []byte("./gradlew test\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	state := runHook(t, bin, t.TempDir(), "hook", `{"cwd":"`+dir+`","tool_name":"Bash","tool_input":{"command":"bash verify.sh"}}`)
+	if !strings.Contains(state, "gradlew test") {
+		t.Errorf("no turn for the build in the script: %s", state)
+	}
+}
+
+// A command sent to the background "ends" for the agent at once, before its
+// build shows up. Its turn must stay until the build does.
+func TestHookDoneKeepsTheTurnOfABackgroundCommand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin, home := buildChill(t), t.TempDir()
+	input := `{"tool_name":"Bash","tool_input":{"command":"swift build","run_in_background":true}}`
+	runHook(t, bin, home, "hook", input)
+	if state := runHook(t, bin, home, "hook-done", input); !strings.Contains(state, "swift build") {
+		t.Errorf("the turn was given back before the build started: %s", state)
+	}
+}
+
+// Nobody may be waiting while a background script runs. Its turn must still be
+// tied to the script, or it would outlive a quick one by up to two minutes.
+func TestHookDoneTiesTheTurnToABackgroundScript(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds the binary")
+	}
+	bin, home, dir := buildChill(t), t.TempDir(), t.TempDir()
+	path := filepath.Join(dir, "verify.sh")
+	if err := os.WriteFile(path, []byte("sleep 30\nswift build\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	input := `{"cwd":"` + dir + `","tool_name":"Bash","tool_input":{"command":"bash verify.sh","run_in_background":true}}`
+	runHook(t, bin, home, "hook", input)
+	script := exec.Command("bash", path)
+	if err := script.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer script.Wait()
+	defer script.Process.Kill()
+	ps := fmt.Sprintf("%d 1 agent\n%d %d bash %s\n", os.Getpid(), script.Process.Pid, os.Getpid(), path)
+	if err := os.WriteFile(os.Getenv("CHILL_TEST_PS"), []byte(ps), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	state := runHook(t, bin, home, "hook-done", input)
+	if !strings.Contains(state, `"pinned": true`) || !strings.Contains(state, fmt.Sprintf(`"owner": %d`, script.Process.Pid)) {
+		t.Errorf("the turn should follow script %d: %s", script.Process.Pid, state)
 	}
 }

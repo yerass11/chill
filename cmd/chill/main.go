@@ -20,7 +20,8 @@ const usageText = `chill keeps your computer cool while AI agents build.
 
 Heavy builds and test runs (xcodebuild, Gradle, cargo, go test, docker build,
 npm run build, jest, pytest, ...) wait for their turn, and each simulator or
-emulator serves one build at a time.
+emulator serves one build at a time. Agents can't turn on more simulators and
+emulators than the computer has memory for.
 
 Usage:
   chill                        what holds memory, and how much can be given back
@@ -33,6 +34,7 @@ Usage:
       --label TEXT             name shown in chill status
       --device ID              a device CMD needs alone (repeatable), such as
                                "ios:name=iPhone 17" or "android:emulator-5554"
+  chill wait N; CMD            for agents: wait for a turn with ticket N, then CMD
   chill hook                   for agent plugins: wait before a heavy command
   chill hook-done              for agent plugins: give the turn back after it
   chill version
@@ -40,6 +42,8 @@ Usage:
 Settings (environment variables):
   CHILL_MAX=N         allow N builds at once (default: from memory and heat)
   CHILL_MAX_WAIT=30m  the longest an agent's command waits before it runs anyway
+  CHILL_MAX_DEVICES=N allow N simulators and emulators to be on at once
+                      (default: one per 12 GB of memory, at least 2; 0: any number)
   CHILL_TIDY=1        when memory is short before an agent's build, stop Gradle
                       daemons that have been idle for 5 minutes
   CHILL_DISABLE=1     turn chill off
@@ -52,6 +56,8 @@ func main() {
 	switch os.Args[1] {
 	case "run":
 		os.Exit(cmdRun(os.Args[2:]))
+	case "wait":
+		os.Exit(cmdWait(os.Args[2:]))
 	case "hook":
 		os.Exit(cmdHook(os.Stdin))
 	case "hook-done":

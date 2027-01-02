@@ -4,6 +4,7 @@ package detect
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -12,29 +13,18 @@ type Job struct {
 	Kind    string   // ios, android, swift, flutter, fastlane, react-native, expo
 	Label   string   // short human-readable command
 	Devices []string // devices it needs alone, such as "ios:name=iPhone 17" or "android:*"
+	Script  string   // file name of the script that starts it, if any
+	Dir     string   // folder it runs in, "" if unknown
+	Small   bool     // a few test files named one by one
+	Parts   []Part   // every build the command runs, in order
 }
+
+// Part is one build of a command that may run several.
+type Part struct{ Kind, Label string }
 
 // Classify reports whether a shell command line starts a heavy build, and which
 // devices that build will use.
-func Classify(command string) (Job, bool) {
-	var job Job
-	found := false
-	for _, seg := range splitCommands(command) {
-		kind, words, env := classifySegment(seg)
-		if kind == "" {
-			continue
-		}
-		if !found {
-			job.Kind = kind
-			job.Label = label(words)
-			found = true
-		}
-		for _, d := range devicesFor(kind, words, env) {
-			job.Devices = appendUnique(job.Devices, d)
-		}
-	}
-	return job, found
-}
+func Classify(command string) (Job, bool) { return ClassifyIn("", command) }
 
 // classifySegment looks at one simple command (no ;, &&, | and so on). It returns
 // the kind of build, the words from the build tool on, and the environment set
@@ -103,6 +93,10 @@ var fastlaneQuick = map[string]bool{
 	"--version": true, "-v": true, "init": true, "actions": true, "action": true,
 	"docs": true, "search_plugins": true, "add_plugin": true, "install_plugins": true,
 	"update_plugins": true, "update_fastlane": true,
+	// These only talk to a store or to Apple.
+	"deliver": true, "supply": true, "pilot": true, "precheck": true, "produce": true,
+	"match": true, "cert": true, "sigh": true, "pem": true,
+	"upload_to_app_store": true, "upload_to_testflight": true, "upload_to_play_store": true,
 }
 
 // stripPrefixes drops what runs in front of the real command: variable
@@ -126,6 +120,22 @@ func stripPrefixes(words []string, env map[string]string) (rest []string, script
 				words = words[2:]
 			}
 			words = skipFlags(words)
+		case "nohup":
+			words = words[1:]
+		case "timeout", "gtimeout":
+			for words = words[1:]; len(words) > 1 && strings.HasPrefix(words[0], "-"); words = words[1:] {
+				if words[0] == "-k" || words[0] == "-s" {
+					words = words[1:]
+				}
+			}
+			if len(words) > 0 {
+				words = words[1:] // how long
+			}
+		case "perl": // macOS has no timeout: perl -e 'alarm 600; exec @ARGV' CMD
+			if len(words) < 4 || words[1] != "-e" || !strings.Contains(words[2], "exec @ARGV") {
+				return words, false
+			}
+			words = words[3:]
 		case "arch":
 			words = skipFlags(words[1:])
 		case "bundle", "uv", "poetry":
@@ -207,9 +217,23 @@ func devicesFor(kind string, words []string, env map[string]string) []string {
 	return nil
 }
 
-// iosDestinations reads xcodebuild's -destination arguments.
+// iosDestinations lists the devices in xcodebuild's -destination arguments.
 func iosDestinations(args []string) []string {
 	var out []string
+	for _, fields := range destinations(args) {
+		if id := fields["id"]; id != "" {
+			out = appendUnique(out, "ios:id="+id)
+		} else if name := fields["name"]; name != "" {
+			out = appendUnique(out, "ios:name="+name)
+		}
+	}
+	return out
+}
+
+// destinations reads xcodebuild's -destination arguments, those that name one
+// device: platform=iOS Simulator,name=iPhone 17.
+func destinations(args []string) []map[string]string {
+	var out []map[string]string
 	for i := 0; i < len(args); i++ {
 		var spec string
 		switch {
@@ -221,30 +245,17 @@ func iosDestinations(args []string) []string {
 		default:
 			continue
 		}
-		if d := iosDevice(spec); d != "" {
-			out = appendUnique(out, d)
+		fields := map[string]string{}
+		for _, part := range strings.Split(spec, ",") {
+			if k, v, ok := strings.Cut(part, "="); ok {
+				fields[strings.TrimSpace(k)] = strings.TrimSpace(v)
+			}
+		}
+		if _, generic := fields["generic/platform"]; !generic {
+			out = append(out, fields)
 		}
 	}
 	return out
-}
-
-func iosDevice(spec string) string {
-	fields := map[string]string{}
-	for _, part := range strings.Split(spec, ",") {
-		if k, v, ok := strings.Cut(part, "="); ok {
-			fields[strings.TrimSpace(k)] = strings.TrimSpace(v)
-		}
-	}
-	if _, generic := fields["generic/platform"]; generic {
-		return ""
-	}
-	if id := fields["id"]; id != "" {
-		return "ios:id=" + id
-	}
-	if name := fields["name"]; name != "" {
-		return "ios:name=" + name
-	}
-	return ""
 }
 
 // tasks returns the Gradle arguments that are tasks, not options.
@@ -307,20 +318,26 @@ func appendUnique(list []string, s string) []string {
 
 // splitCommands splits a shell command line into simple commands, each a list of
 // words with quotes removed. It understands quotes, backslashes, the operators
-// ; & && || | ( ) and newlines, and leaves out redirections (2>&1, > file); it
-// does not expand anything.
+// ; & && || | ( ) and newlines, and leaves out redirections (2>&1, > file) and
+// here-documents that hold a program in another language; it does not expand
+// anything.
 func splitCommands(line string) [][]string {
 	var (
 		cmds  [][]string
 		words []string
 		cur   strings.Builder
 		inTok bool
-		skip  bool // the next word is a redirection's target
+		skip  bool   // the next word is a redirection's target
+		here  bool   // ...and that redirection is <<
+		end   string // the line that ends a program in a here-document
 	)
 	endWord := func() {
 		if inTok {
 			if skip {
-				skip = false
+				if here && slices.ContainsFunc(words, otherLanguage) {
+					end = strings.TrimPrefix(cur.String(), "-")
+				}
+				skip, here = false, false
 			} else {
 				words = append(words, cur.String())
 			}
@@ -330,7 +347,7 @@ func splitCommands(line string) [][]string {
 	}
 	endCmd := func() {
 		endWord()
-		skip = false
+		skip, here = false, false
 		if len(words) > 0 {
 			cmds = append(cmds, words)
 			words = nil
@@ -374,10 +391,11 @@ func splitCommands(line string) [][]string {
 			} else {
 				endWord()
 			}
+			from := i
 			for i+1 < len(line) && strings.IndexByte("<>&|", line[i+1]) >= 0 {
 				i++
 			}
-			skip = true
+			skip, here = true, line[from:i+1] == "<<"
 		case c == '&' && i+1 < len(line) && line[i+1] == '>':
 			// &> and &>> send both outputs to a file.
 			endWord()
@@ -387,6 +405,10 @@ func splitCommands(line string) [][]string {
 			skip = true
 		case c == ';' || c == '&' || c == '|' || c == '\n' || c == '(' || c == ')':
 			endCmd()
+			if c == '\n' && end != "" {
+				i += hereDocument(line[i+1:], end)
+				end = ""
+			}
 		case c == '#' && !inTok:
 			// A comment runs to the end of the line.
 			for i < len(line) && line[i] != '\n' {
@@ -400,6 +422,26 @@ func splitCommands(line string) [][]string {
 	}
 	endCmd()
 	return cmds
+}
+
+// otherLanguage reports a program that reads code from a here-document, unlike
+// a shell, or cat writing a script.
+func otherLanguage(word string) bool {
+	head := filepath.Base(word)
+	return interpreter(head) || head == "ruby" || head == "perl"
+}
+
+// hereDocument is the length of a here-document up to its last line, or 0 if
+// that line is missing.
+func hereDocument(text, end string) int {
+	n := 0
+	for l := range strings.Lines(text) {
+		if strings.Trim(l, "\t\r\n") == end {
+			return n + len(strings.TrimRight(l, "\n"))
+		}
+		n += len(l)
+	}
+	return 0
 }
 
 func digits(s string) bool {
