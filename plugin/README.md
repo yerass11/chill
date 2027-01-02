@@ -27,9 +27,13 @@ In Codex: `codex plugin marketplace add yerass11/chill`, then install chill from
 - **PreToolUse hook on Bash** (`bin/chill-hook hook`): before each shell command,
   `chill hook` reads the command. If it starts a heavy build (`xcodebuild`,
   Gradle, `swift build`, `flutter`, `fastlane`, `react-native`, `expo`) and the
-  machine is busy, it waits for a free slot, then exits without output so the
-  command runs exactly as written. Other commands pass at once. It never
-  rewrites, blocks or approves a command, and on any error the command runs.
+  machine is busy, it waits for a free slot, then the command runs exactly as
+  written. Other commands and small jobs pass at once. It never rewrites or
+  approves a command, and on any error the command runs. In Claude Code only:
+  after a wait of 15 seconds it tells the agent what the command waited for, and
+  a command in the background that has waited that long is sent back once, to be
+  started again with `chill wait <ticket>;` in front, so that the agent can go on
+  working.
 - **PostToolUse hook on Bash** (`bin/chill-hook done`): after each shell
   command, `chill hook-done` gives back the turn of a build command that has
   ended, so a quick build doesn't hold its place until the turn expires. It

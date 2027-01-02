@@ -109,9 +109,12 @@ func room(s *State, v View) int64 {
 	}
 	for _, g := range s.Granted {
 		more := int64(Need(s, g.Label))
+		if stuckTurn(s, g, v) {
+			continue
+		}
 		if g.Pinned {
 			for _, b := range v.Builds {
-				if b.PID == g.Owner || v.DescendsFrom(b.PID, g.Owner) {
+				if within(b, g, v) {
 					more -= int64(b.Bytes)
 				}
 			}

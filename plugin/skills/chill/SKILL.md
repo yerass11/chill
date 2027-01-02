@@ -14,7 +14,16 @@ never wait. If the computer is already busy with as
 many builds as it can take, the command waits for its turn, then runs
 unchanged. A simulator or emulator serves one build at a time.
 
-You don't need to do anything for this to work. Run your builds as usual.
+You don't need to do anything for this to work. Run your builds as usual. Small
+jobs, like one test file named by its path, don't wait.
+
+If a command in the background comes back with "this command has not run yet",
+run the same command again in the background with the `chill wait N;` that the
+message gives in front of it. It then waits for its turn by itself, and you can
+go on working.
+
+If your own build is stuck, stop it and start the next one in one command
+(`kill <pid>; xcodebuild ...`): it takes over the place of the stuck one.
 
 ## Commands
 
@@ -22,7 +31,8 @@ The binary is at `~/.chill/bin/chill` (on the PATH in Claude Code sessions).
 
 - `chill` shows what holds memory: tools left running after builds, AI agents,
   the biggest apps, and how much `chill tidy` would give back.
-- `chill status` shows what runs, what waits and how many builds fit at once.
+- `chill status` shows what runs, for which chat and for how long, what waits
+  and how many builds fit at once.
   Use `chill status --json` to read it in a script.
 - `chill tidy` shuts down simulators, emulators and Gradle daemons that nothing
   uses. Run `chill tidy --dry-run` first and ask the user before the real run:

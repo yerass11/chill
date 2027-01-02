@@ -5,12 +5,15 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Proc is one line of ps: a process, its parent and its arguments as ps joins them.
 type Proc struct {
 	PID, PPID int
 	Args      string
+	CPU       time.Duration // processor time used so far
+	Age       time.Duration // since it started
 }
 
 // Build is a heavy build running right now.
@@ -19,7 +22,10 @@ type Build struct {
 	Kind    string
 	Label   string
 	Devices []string
-	Bytes   uint64 // memory it takes now, when known
+	Tests   bool          // xcodebuild runs tests, on a device or the Mac itself
+	Bytes   uint64        // memory it takes now, when known
+	Age     time.Duration // since it started
+	Work    Work
 }
 
 // InfoFunc returns a process's exact argv and environment, or nil when they
@@ -55,6 +61,7 @@ func RunningBuilds(procs []Proc, info InfoFunc) []Build {
 	heavy := map[int]bool{}
 	for _, p := range procs {
 		if b, ok := buildOf(p, info); ok {
+			b.Age = p.Age
 			found = append(found, b)
 			heavy[p.PID] = true
 		}
@@ -103,7 +110,8 @@ func buildOf(p Proc, info InfoFunc) (Build, bool) {
 		if hasAny(argv[1:], xcodebuildQuickFlags) {
 			return Build{}, false
 		}
-		return Build{PID: p.PID, Kind: "ios", Label: label(argv), Devices: iosDestinations(argv[1:])}, true
+		return Build{PID: p.PID, Kind: "ios", Label: label(argv), Devices: iosDestinations(argv[1:]),
+			Tests: hasAny(argv[1:], []string{"test", "test-without-building"})}, true
 	case isGradle:
 		words := []string{"gradle"}
 		for i, a := range argv {

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -78,30 +79,6 @@ func hookCommand(b []byte) (string, bool) {
 	return "", false
 }
 
-// hookDir is the folder the agent's command will run in: the one the agent
-// names, or else the hook's own.
-func hookDir(b []byte) string {
-	var in struct {
-		Cwd string `json:"cwd"`
-	}
-	if json.Unmarshal(b, &in) == nil && filepath.IsAbs(in.Cwd) {
-		return in.Cwd
-	}
-	dir, _ := os.Getwd()
-	return dir
-}
-
-// inBackground reports a command that the agent doesn't wait for (Claude
-// Code's run_in_background).
-func inBackground(b []byte) bool {
-	var in struct {
-		ToolInput struct {
-			Background bool `json:"run_in_background"`
-		} `json:"tool_input"`
-	}
-	return json.Unmarshal(b, &in) == nil && in.ToolInput.Background
-}
-
 // cmdHook runs as an agent's PreToolUse hook. It never blocks a command for
 // good and never fails it: on any problem the command just runs.
 func cmdHook(stdin io.Reader) int {
@@ -116,23 +93,28 @@ func cmdHook(stdin io.Reader) int {
 	if !ok || strings.Contains(command, "chill run") {
 		return 0
 	}
+	c := readCall(b)
+	background, ticket := c.ToolInput.Background, ticketIn(command)
 	touch(command)
-	job, heavy := detect.ClassifyIn(hookDir(b), command)
+	if background && ticket > 0 {
+		return 0 // it waits by itself
+	}
+	job, heavy := detect.ClassifyIn(c.dir(), command)
 	if !heavy {
 		return 0
 	}
 
-	pid := os.Getpid()
-	owner := agent()
-
-	maxWait := 30 * time.Minute
-	if d, err := time.ParseDuration(os.Getenv("CHILL_MAX_WAIT")); err == nil && d > 0 {
-		maxWait = d
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), maxWait)
-	defer cancel()
-
 	l := &looker{}
+	e := queue.Entry{PID: os.Getpid(), Owner: agent(), Kind: queue.JobKind(job), Label: job.Label, Devices: l.canon(job.Devices),
+		Script: job.Script, From: c.from(job.Dir), Key: queue.JobKey(job), Named: job.Small}
+	if background {
+		e.Key = "" // the hook can't tell when it ends
+	}
+	if l.passes(e, queue.JobKey(job)) {
+		remember(e.Label, queue.Result{Granted: true}, "agent")
+		return 0
+	}
+	e.Kills = l.stopped(detect.StopsIn(c.dir(), command))
 	if autoTidy() && job.Kind != "android" {
 		// A Gradle build would use the daemon itself.
 		if s, err := store().Load(); err == nil {
@@ -141,12 +123,75 @@ func cmdHook(stdin io.Reader) int {
 			}
 		}
 	}
+
+	// A command in the background shouldn't keep its agent from working. Only
+	// Claude Code says which ones are, and it can be asked just once.
+	ask := background && c.claude()
+	_ = store().Update(func(s *queue.State) error {
+		if ask && queue.Asked(s, e.Owner, e.Label) {
+			ask = false
+		}
+		if t, ok := queue.Claim(s, ticket); ok {
+			e.ID = t.ID // it keeps its place in line
+		}
+		return nil
+	})
+	wait := maxWait()
+	if ask {
+		wait = min(wait, patience)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
 	w := queue.Waiter{Store: store(), Look: l.look, Override: maxOverride()}
-	res, err := w.Wait(ctx, queue.Entry{PID: pid, Owner: owner, Label: job.Label, Devices: l.canon(job.Devices), Script: job.Script})
-	if err == nil {
-		remember(job.Label, res.Waited, "agent")
+	res, err := w.Wait(ctx, e)
+	if err != nil {
+		return 0
+	}
+	if ask && !res.Granted {
+		e.ID = res.ID
+		if store().Update(func(s *queue.State) error { queue.Ask(s, e, time.Now()); return nil }) == nil {
+			sendBack(fmt.Sprintf("chill: this command has not run yet, the computer is busy with %s. "+
+				"To go on working while it waits, run the same command again in the background with this in front of it: %s wait %d; "+
+				"It then waits for its turn by itself and keeps its place in line.",
+				behind(res.Holders), chillPath(), e.ID))
+			return 0
+		}
+	}
+	remember(job.Label, res, "agent")
+	if c.claude() && res.Waited >= patience {
+		say(fmt.Sprintf("chill: this command waited %s for its turn behind %s. That is not the command's own time.", round(res.Waited), behind(res.Holders)))
 	}
 	return 0
+}
+
+// passes lets a small job run at once, beside the builds.
+func (l *looker) passes(e queue.Entry, key string) bool {
+	v, _ := l.look()
+	passed := false
+	_ = store().Update(func(s *queue.State) error {
+		now := time.Now()
+		queue.Prune(s, now, v)
+		known := e
+		known.Key = key
+		if queue.Small(s, known) {
+			queue.Pass(s, e, now)
+			queue.Started(s, e, now)
+			passed = true
+		}
+		return nil
+	})
+	return passed
+}
+
+// stopped lists the processes a command stops before its own build.
+func (l *looker) stopped(stops detect.Stopped) []int {
+	var pids []int
+	for _, p := range l.procs {
+		if stops.Hits(p) {
+			pids = append(pids, p.PID)
+		}
+	}
+	return pids
 }
 
 // agent is the process the agent's commands run under: the agent that
@@ -178,13 +223,17 @@ func cmdHookDone(stdin io.Reader) int {
 	if !ok || strings.Contains(command, "chill run") {
 		return 0
 	}
-	job, heavy := detect.ClassifyIn(hookDir(b), command)
+	c := readCall(b)
+	if c.ToolInput.Background && ticketIn(command) > 0 {
+		return 0
+	}
+	job, heavy := detect.ClassifyIn(c.dir(), command)
 	if !heavy {
 		return 0
 	}
 	owner := agent()
 	l := &looker{}
-	if inBackground(b) {
+	if c.ToolInput.Background {
 		l.awaitStart(owner, job.Label)
 		return 0
 	}
@@ -194,6 +243,7 @@ func cmdHookDone(stdin io.Reader) int {
 		// another one of the same agent's in its place.
 		queue.Prune(s, time.Now(), v)
 		queue.Done(s, owner, job.Label)
+		queue.Ended(s, owner, job.Label, time.Now(), c.Event != "PostToolUseFailure")
 		return nil
 	})
 	return 0
@@ -201,13 +251,13 @@ func cmdHookDone(stdin io.Reader) int {
 
 // remember counts a build in chill stats and adds its wait, if it had to wait,
 // to ~/.chill/history.jsonl, which chill status shows.
-func remember(label string, waited time.Duration, via string) {
-	addStats(func(t *totals) { t.wait(waited) })
-	if waited < time.Second {
+func remember(label string, res queue.Result, via string) {
+	addStats(func(t *totals) { t.wait(res.Waited) })
+	if res.Waited < time.Second {
 		return
 	}
 	path := filepath.Join(home(), "history.jsonl")
-	line, _ := json.Marshal(historyEntry{At: time.Now(), Label: label, WaitedSeconds: int(waited.Seconds()), Via: via})
+	line, _ := json.Marshal(historyEntry{At: time.Now(), Label: label, WaitedSeconds: int(res.Waited.Seconds()), Via: via, Behind: behind(res.Holders)})
 	_ = os.MkdirAll(home(), 0o700)
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err != nil {
@@ -223,6 +273,7 @@ type historyEntry struct {
 	Label         string    `json:"label"`
 	WaitedSeconds int       `json:"waited_s"`
 	Via           string    `json:"via"`
+	Behind        string    `json:"behind,omitempty"` // what it waited for
 }
 
 // trimHistory keeps the file from growing forever: past max lines it keeps the

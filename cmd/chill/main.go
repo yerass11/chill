@@ -33,6 +33,7 @@ Usage:
       --label TEXT             name shown in chill status
       --device ID              a device CMD needs alone (repeatable), such as
                                "ios:name=iPhone 17" or "android:emulator-5554"
+  chill wait N; CMD            for agents: wait for a turn with ticket N, then CMD
   chill hook                   for agent plugins: wait before a heavy command
   chill hook-done              for agent plugins: give the turn back after it
   chill version
@@ -52,6 +53,8 @@ func main() {
 	switch os.Args[1] {
 	case "run":
 		os.Exit(cmdRun(os.Args[2:]))
+	case "wait":
+		os.Exit(cmdWait(os.Args[2:]))
 	case "hook":
 		os.Exit(cmdHook(os.Stdin))
 	case "hook-done":

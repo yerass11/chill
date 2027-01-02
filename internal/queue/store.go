@@ -9,8 +9,6 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
-
-	"github.com/yerass11/chill/internal/detect"
 )
 
 // Store keeps the State in a file that every chill process on the machine
@@ -109,8 +107,8 @@ type Status struct {
 	Position int // place in the queue, from 1
 	Active   int // builds running or about to start
 	Limit    int
-	Reason   string // why the limit is what it is
-	Running  []detect.Build
+	Reason   string   // why the limit is what it is
+	Holders  []Holder // what runs now
 	Waited   time.Duration
 }
 
@@ -119,6 +117,7 @@ type Result struct {
 	ID      int
 	Granted bool // false when the wait was cancelled: the command then runs anyway
 	Waited  time.Duration
+	Holders []Holder // what it waited for, at the last look
 }
 
 // Waiter waits for a turn.
@@ -177,23 +176,25 @@ func (w Waiter) Wait(ctx context.Context, e Entry) (Result, error) {
 		if w.Override == 0 {
 			v.Available = m.Available
 		}
-		st := Status{ID: res.ID, Limit: limit, Reason: reason, Running: v.Builds}
+		st := Status{ID: res.ID, Limit: limit, Reason: reason}
 		err := w.Store.Update(func(s *State) error {
 			Prune(s, now(), v)
 			Learn(s, v.Builds)
 			if Position(s, res.ID) == 0 {
 				// Pruned by mistake (say, the PID looked dead): wait again.
 				e.ID = res.ID
-				s.Waiting = append(s.Waiting, e)
+				Add(s, e)
 			}
 			if CanStart(s, res.ID, limit, v) {
 				Grant(s, res.ID, now(), v)
 				Touch(s, e.Devices, now())
+				Started(s, e, now())
 				res.Granted = true
 				return nil
 			}
 			st.Position = Position(s, res.ID)
 			st.Active = Active(s, v)
+			st.Holders = Holders(s, now(), v)
 			if st.Active < limit && !conflicts(e.Devices, busyDevices(s, v)) {
 				st.Reason = MemoryFull
 			}
@@ -206,7 +207,7 @@ func (w Waiter) Wait(ctx context.Context, e Entry) (Result, error) {
 		if res.Granted {
 			return res, nil
 		}
-		st.Waited = res.Waited
+		st.Waited, res.Holders = res.Waited, st.Holders
 		if w.OnWait != nil {
 			w.OnWait(st)
 		}

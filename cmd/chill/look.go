@@ -65,6 +65,7 @@ func (l *looker) look() (queue.View, queue.Machine) {
 			}
 		}
 	}
+	detect.Measure(procs, builds)
 	alive := func(pid int) bool { return system.Alive(pid) && !zombies[pid] }
 	return queue.View{Builds: builds, Alive: alive, DescendsFrom: tree.DescendsFrom, Scripts: tree.ShellsRunning}, system.ReadMachine()
 }

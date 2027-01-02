@@ -34,9 +34,14 @@ type Entry struct {
 	PID     int       `json:"pid"`              // the process that waits (a hook or chill run)
 	Owner   int       `json:"owner"`            // the process the build will run under (the agent, or chill run)
 	Pinned  bool      `json:"pinned,omitempty"` // the turn lasts as long as Owner lives (chill run)
+	Kind    string    `json:"kind,omitempty"`
 	Label   string    `json:"label"`
 	Devices []string  `json:"devices,omitempty"`
+	From    string    `json:"from,omitempty"`   // the chat or project it is for
+	Key     string    `json:"key,omitempty"`    // see JobKey
+	Named   bool      `json:"named,omitempty"`  // a few test files named one by one
 	Script  string    `json:"script,omitempty"` // file name of the script the build is in
+	Kills   []int     `json:"kills,omitempty"`  // builds and turns the command itself stops first
 	Since   time.Time `json:"since"`            // when it started waiting, then when it got its turn
 	Seen    time.Time `json:"seen,omitzero"`    // when a build last ran in the script
 	Known   []int     `json:"known,omitempty"`  // builds and scripts already under Owner when the turn was given
@@ -47,6 +52,10 @@ type State struct {
 	NextID  int     `json:"next_id"`
 	Waiting []Entry `json:"waiting"`
 	Granted []Entry `json:"granted"`
+	Running []Run   `json:"running,omitempty"`
+	Passing []Entry `json:"passing,omitempty"` // small jobs let past the queue
+	Begun   []Entry `json:"begun,omitempty"`   // jobs whose time is being taken
+	Tickets []Entry `json:"tickets,omitempty"` // commands asked to wait by themselves
 
 	Notes `json:"-"`
 }
@@ -56,6 +65,7 @@ type State struct {
 type Notes struct {
 	Sizes   map[string]uint64    `json:"sizes,omitempty"`   // the most memory each build was seen to take
 	Touched map[string]time.Time `json:"touched,omitempty"` // when agents last used each device
+	Took    map[string][]int     `json:"took,omitempty"`    // how many seconds each small job took lately
 }
 
 // View is what is running on the machine right now.
@@ -67,11 +77,18 @@ type View struct {
 	Available    uint64                             // memory new builds can take; 0 if unknown
 }
 
-// Add puts a new waiter at the end of the queue and returns its number.
+// Add puts a new waiter at the end of the queue and returns its number. One
+// that already has a number goes back to its place in line.
 func Add(s *State, e Entry) int {
-	s.NextID++
-	e.ID = s.NextID
-	s.Waiting = append(s.Waiting, e)
+	if e.ID == 0 {
+		s.NextID++
+		e.ID = s.NextID
+	}
+	i := slices.IndexFunc(s.Waiting, func(w Entry) bool { return w.ID > e.ID })
+	if i < 0 {
+		i = len(s.Waiting)
+	}
+	s.Waiting = slices.Insert(s.Waiting, i, e)
 	return e.ID
 }
 
@@ -91,6 +108,13 @@ func Prune(s *State, now time.Time, v View) {
 		}
 	}
 	s.Waiting = waiting
+	watch(s, now, v)
+	keep := func(list []Entry, ttl time.Duration) []Entry {
+		return slices.DeleteFunc(list, func(e Entry) bool { return now.Sub(e.Since) > ttl || !v.Alive(e.Owner) })
+	}
+	s.Passing = keep(s.Passing, SmallFor)
+	s.Begun = keep(s.Begun, time.Hour)
+	s.Tickets = keep(s.Tickets, TicketTTL)
 
 	// A script holds its turn itself, from its start to its end: it may work for
 	// minutes before its build, and start several.
@@ -108,7 +132,8 @@ func Prune(s *State, now time.Time, v View) {
 			g.Seen = now
 		}
 	}
-	builds := Counted(s, v) // those that aren't part of a pinned turn
+	// Those that aren't part of a pinned turn, nor a small job.
+	builds := slices.DeleteFunc(outside(s, v), func(b detect.Build) bool { return passing(s, b, v) })
 
 	// Grants are kept oldest first. Each new build uses up one grant of its
 	// owner, the oldest: one agent may hold several grants at once.
@@ -127,6 +152,7 @@ func Prune(s *State, now time.Time, v View) {
 			}
 			if b, ok := newBuild(g, v, builds, used); ok {
 				used = append(used, b)
+				s.run(b).From = g.From
 				continue
 			}
 		}
@@ -183,28 +209,38 @@ func newScript(g Entry, s *State, v View) int {
 	return 0
 }
 
-// Counted returns the builds that take a place of their own: all but those
-// running inside a pinned grant, which already counts.
-func Counted(s *State, v View) []detect.Build {
+// within reports whether a build runs under the grant's owner, or is it.
+func within(b detect.Build, g Entry, v View) bool {
+	return b.PID == g.Owner || v.DescendsFrom(b.PID, g.Owner)
+}
+
+// outside returns the builds that don't run inside a pinned grant, which
+// already counts.
+func outside(s *State, v View) []detect.Build {
 	var out []detect.Build
 	for _, b := range v.Builds {
-		inside := false
-		for _, g := range s.Granted {
-			if g.Pinned && (b.PID == g.Owner || v.DescendsFrom(b.PID, g.Owner)) {
-				inside = true
-				break
-			}
-		}
-		if !inside {
+		if !slices.ContainsFunc(s.Granted, func(g Entry) bool { return g.Pinned && within(b, g, v) }) {
 			out = append(out, b)
 		}
 	}
 	return out
 }
 
+// Counted returns the builds that take a place of their own: not those inside
+// a pinned grant, not small jobs, and not builds that are stuck.
+func Counted(s *State, v View) []detect.Build {
+	return slices.DeleteFunc(outside(s, v), func(b detect.Build) bool { return passing(s, b, v) || Stuck(s, b.PID) })
+}
+
 // Active is how many places are taken: running builds and grants.
 func Active(s *State, v View) int {
-	return len(Counted(s, v)) + len(s.Granted)
+	n := len(Counted(s, v))
+	for _, g := range s.Granted {
+		if !stuckTurn(s, g, v) {
+			n++
+		}
+	}
+	return n
 }
 
 // busyDevices lists the devices that builds and grants are using.
@@ -231,6 +267,11 @@ func CanStart(s *State, id, limit int, v View) bool {
 	free := limit - active
 	left := room(s, v)
 	busy := busyDevices(s, v)
+	for _, w := range s.Waiting {
+		if w.ID == id && replaces(s, w, limit, v) {
+			return true
+		}
+	}
 	for _, w := range s.Waiting {
 		if conflicts(w.Devices, busy) {
 			if w.ID == id {
@@ -259,6 +300,52 @@ func CanStart(s *State, id, limit int, v View) bool {
 	return false
 }
 
+// replaces reports whether a command that first stops a build may start now, in
+// the place of that build: "kill 123; xcodebuild test", when a test is stuck. In
+// line it would wait for the very build it is going to stop.
+func replaces(s *State, w Entry, limit int, v View) bool {
+	if len(w.Kills) == 0 {
+		return false
+	}
+	var freed uint64
+	left, rest := *s, v
+	rest.Builds = nil
+	for _, b := range v.Builds {
+		if contains(w.Kills, b.PID) {
+			freed += b.Bytes
+		} else {
+			rest.Builds = append(rest.Builds, b)
+		}
+	}
+	left.Granted = nil
+	for _, g := range s.Granted {
+		builds := func(v View) int {
+			n := 0
+			for _, b := range v.Builds {
+				if within(b, g, v) {
+					n++
+				}
+			}
+			return n
+		}
+		gone := g.Pinned && (contains(w.Kills, g.Owner) || builds(v) > 0 && builds(rest) == 0)
+		if !gone {
+			left.Granted = append(left.Granted, g)
+		}
+	}
+	if len(rest.Builds) == len(v.Builds) && len(left.Granted) == len(s.Granted) {
+		return false // it's gone already
+	}
+	active := Active(&left, rest)
+	if active >= limit || conflicts(w.Devices, busyDevices(&left, rest)) {
+		return false
+	}
+	if v.Available > 0 {
+		rest.Available += freed
+	}
+	return v.Available == 0 || active == 0 || int64(Need(s, w.Label)) <= room(&left, rest)
+}
+
 // Grant gives waiter id its turn.
 func Grant(s *State, id int, now time.Time, v View) {
 	for i, w := range s.Waiting {
@@ -267,6 +354,9 @@ func Grant(s *State, id int, now time.Time, v View) {
 		}
 		w.Since = now
 		w.Known = nil
+		if w.Pinned && w.Script != "" {
+			w.Seen = now
+		}
 		for _, b := range v.Builds {
 			if v.DescendsFrom(b.PID, w.Owner) {
 				w.Known = append(w.Known, b.PID)

@@ -48,9 +48,11 @@ func (at *place) classify(command string) (Job, bool) {
 	found := false
 	add := func(j Job) {
 		if !found {
-			job.Kind, job.Label = j.Kind, j.Label
+			job.Kind, job.Label, job.Dir, job.Small = j.Kind, j.Label, j.Dir, j.Small
 			found = true
 		}
+		job.Small = job.Small && j.Small
+		job.Parts = append(job.Parts, j.Parts...)
 		if job.Script == "" {
 			job.Script = j.Script
 		}
@@ -73,6 +75,9 @@ func (at *place) classify(command string) (Job, bool) {
 // command looks for a build in one simple command.
 func (at *place) command(words []string) (Job, bool) {
 	if kind, w, env := classifySegment(words); kind != "" {
+		if kind == "fastlane" && !at.laneBuilds(w[1:]) {
+			return Job{}, false
+		}
 		return at.job(kind, w, env), true
 	}
 	if j, ok := at.inside(words); ok {
@@ -94,7 +99,8 @@ func (at *place) command(words []string) (Job, bool) {
 }
 
 func (at *place) job(kind string, words []string, env map[string]string) Job {
-	j := Job{Kind: kind, Label: label(words)}
+	j := Job{Kind: kind, Label: label(words), Dir: at.dir, Small: namedTests(kind, words)}
+	j.Parts = []Part{{j.Kind, j.Label}}
 	for _, d := range devicesFor(kind, words, env) {
 		// A device whose name stays unknown can't be told from another.
 		if d = at.expand(d); !strings.Contains(d, "$") {

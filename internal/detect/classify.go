@@ -14,7 +14,13 @@ type Job struct {
 	Label   string   // short human-readable command
 	Devices []string // devices it needs alone, such as "ios:name=iPhone 17" or "android:*"
 	Script  string   // file name of the script that starts it, if any
+	Dir     string   // folder it runs in, "" if unknown
+	Small   bool     // a few test files named one by one
+	Parts   []Part   // every build the command runs, in order
 }
+
+// Part is one build of a command that may run several.
+type Part struct{ Kind, Label string }
 
 // Classify reports whether a shell command line starts a heavy build, and which
 // devices that build will use.
@@ -87,6 +93,10 @@ var fastlaneQuick = map[string]bool{
 	"--version": true, "-v": true, "init": true, "actions": true, "action": true,
 	"docs": true, "search_plugins": true, "add_plugin": true, "install_plugins": true,
 	"update_plugins": true, "update_fastlane": true,
+	// These only talk to a store or to Apple.
+	"deliver": true, "supply": true, "pilot": true, "precheck": true, "produce": true,
+	"match": true, "cert": true, "sigh": true, "pem": true,
+	"upload_to_app_store": true, "upload_to_testflight": true, "upload_to_play_store": true,
 }
 
 // stripPrefixes drops what runs in front of the real command: variable

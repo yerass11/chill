@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -62,20 +63,31 @@ func TestSplitRunArgs(t *testing.T) {
 	}
 }
 
-// buildChill compiles the command into a temporary folder.
+// built is the command, compiled once for all tests. TestMain deletes it.
+var built = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "chill-test")
+	if err != nil {
+		return "", err
+	}
+	bin := filepath.Join(dir, "chill")
+	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
+		return bin, fmt.Errorf("go build: %v\n%s", err, out)
+	}
+	// Launch it once, so the slow first launch of a new binary (macOS checks
+	// it) doesn't count in the timings of the tests.
+	return bin, exec.Command(bin, "version").Run()
+})
+
+// buildChill returns the compiled command, which sees no processes yet.
 func buildChill(t *testing.T) string {
 	t.Helper()
 	empty := filepath.Join(t.TempDir(), "ps.txt")
 	os.WriteFile(empty, nil, 0o600)
 	t.Setenv("CHILL_TEST_PS", empty)
-	bin := filepath.Join(t.TempDir(), "chill")
-	out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput()
+	bin, err := built()
 	if err != nil {
-		t.Fatalf("go build: %v\n%s", err, out)
+		t.Fatal(err)
 	}
-	// Launch it once, so the slow first launch of a new binary (macOS checks
-	// it) doesn't count in the timings below.
-	exec.Command(bin, "version").Run()
 	return bin
 }
 
